@@ -1,0 +1,4 @@
+body { margin: 0; font-family: sans-serif; }
+@media (min-width: 1000px) {
+  body { outline: 1px solid transparent; }
+}

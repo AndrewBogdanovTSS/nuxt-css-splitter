@@ -1,0 +1,100 @@
+@layer base;
+
+p { color: rgb(0, 0, 0); }
+
+/* Small parts (< minSize): merged into one file loaded on `(min-width: 640px), (min-width: 768px)`. */
+@media (min-width: 640px) {
+  .sm { color: rgb(0, 0, 255); padding-left: 11px; padding-right: 13px; margin-top: 3px; }
+}
+@media (min-width: 768px) {
+  .md { color: rgb(0, 128, 0); padding-left: 17px; padding-right: 19px; margin-top: 5px; }
+}
+
+/* Small, but loaded by another strategy (`link`): stays in the source. */
+@media print {
+  p { color: rgb(1, 1, 1); }
+}
+
+/* Big part (> maxSize): split into several files, loaded one after another. */
+@media (min-width: 1000px) {
+  .first { color: rgb(255, 0, 0); }
+  .c0 { margin: 0px; padding: 1px; border: 0px solid rgb(0, 0, 0); }
+  .c1 { margin: 1px; padding: 2px; border: 1px solid rgb(1, 2, 3); }
+  .c2 { margin: 2px; padding: 3px; border: 2px solid rgb(2, 4, 6); }
+  .c3 { margin: 3px; padding: 4px; border: 3px solid rgb(3, 6, 9); }
+  .c4 { margin: 4px; padding: 5px; border: 4px solid rgb(4, 8, 12); }
+  .c5 { margin: 5px; padding: 6px; border: 0px solid rgb(5, 10, 15); }
+  .c6 { margin: 6px; padding: 7px; border: 1px solid rgb(6, 12, 18); }
+  .c7 { margin: 7px; padding: 8px; border: 2px solid rgb(7, 14, 21); }
+  .c8 { margin: 8px; padding: 9px; border: 3px solid rgb(8, 16, 24); }
+  .c9 { margin: 9px; padding: 10px; border: 4px solid rgb(9, 18, 27); }
+  .c10 { margin: 10px; padding: 11px; border: 0px solid rgb(10, 20, 30); }
+  .c11 { margin: 11px; padding: 12px; border: 1px solid rgb(11, 22, 33); }
+  .c12 { margin: 12px; padding: 13px; border: 2px solid rgb(12, 24, 36); }
+  .c13 { margin: 13px; padding: 14px; border: 3px solid rgb(13, 26, 39); }
+  .c14 { margin: 14px; padding: 15px; border: 4px solid rgb(14, 28, 42); }
+  .c15 { margin: 15px; padding: 16px; border: 0px solid rgb(15, 30, 45); }
+  .c16 { margin: 16px; padding: 17px; border: 1px solid rgb(16, 32, 48); }
+  .c17 { margin: 17px; padding: 18px; border: 2px solid rgb(17, 34, 51); }
+  .c18 { margin: 18px; padding: 19px; border: 3px solid rgb(18, 36, 54); }
+  .c19 { margin: 19px; padding: 20px; border: 4px solid rgb(19, 38, 57); }
+  .c20 { margin: 20px; padding: 21px; border: 0px solid rgb(20, 40, 60); }
+  .c21 { margin: 21px; padding: 22px; border: 1px solid rgb(21, 42, 63); }
+  .c22 { margin: 22px; padding: 23px; border: 2px solid rgb(22, 44, 66); }
+  .c23 { margin: 23px; padding: 24px; border: 3px solid rgb(23, 46, 69); }
+  .c24 { margin: 24px; padding: 25px; border: 4px solid rgb(24, 48, 72); }
+  .c25 { margin: 25px; padding: 26px; border: 0px solid rgb(25, 50, 75); }
+  .c26 { margin: 26px; padding: 27px; border: 1px solid rgb(26, 52, 78); }
+  .c27 { margin: 27px; padding: 28px; border: 2px solid rgb(27, 54, 81); }
+  .c28 { margin: 28px; padding: 29px; border: 3px solid rgb(28, 56, 84); }
+  .c29 { margin: 29px; padding: 30px; border: 4px solid rgb(29, 58, 87); }
+  .c30 { margin: 30px; padding: 31px; border: 0px solid rgb(30, 60, 90); }
+  .c31 { margin: 31px; padding: 32px; border: 1px solid rgb(31, 62, 93); }
+  .c32 { margin: 32px; padding: 33px; border: 2px solid rgb(32, 64, 96); }
+  .c33 { margin: 33px; padding: 34px; border: 3px solid rgb(33, 66, 99); }
+  .c34 { margin: 34px; padding: 35px; border: 4px solid rgb(34, 68, 102); }
+  .c35 { margin: 35px; padding: 36px; border: 0px solid rgb(35, 70, 105); }
+  .c36 { margin: 36px; padding: 37px; border: 1px solid rgb(36, 72, 108); }
+  .c37 { margin: 37px; padding: 38px; border: 2px solid rgb(37, 74, 111); }
+  .c38 { margin: 38px; padding: 39px; border: 3px solid rgb(38, 76, 114); }
+  .c39 { margin: 39px; padding: 40px; border: 4px solid rgb(39, 78, 117); }
+  /* Same specificity as `.first`, wins only if the chunks keep their order. */
+  [class~="first"] { color: rgb(0, 128, 0); }
+}
+
+@layer base {
+  .layered { color: rgb(255, 0, 0); }
+  .l0 { margin: 0px; padding: 1px; border: 0px solid rgb(0, 0, 0); }
+  .l1 { margin: 1px; padding: 2px; border: 1px solid rgb(1, 2, 3); }
+  .l2 { margin: 2px; padding: 3px; border: 2px solid rgb(2, 4, 6); }
+  .l3 { margin: 3px; padding: 4px; border: 3px solid rgb(3, 6, 9); }
+  .l4 { margin: 4px; padding: 5px; border: 4px solid rgb(4, 8, 12); }
+  .l5 { margin: 5px; padding: 6px; border: 0px solid rgb(5, 10, 15); }
+  .l6 { margin: 6px; padding: 7px; border: 1px solid rgb(6, 12, 18); }
+  .l7 { margin: 7px; padding: 8px; border: 2px solid rgb(7, 14, 21); }
+  .l8 { margin: 8px; padding: 9px; border: 3px solid rgb(8, 16, 24); }
+  .l9 { margin: 9px; padding: 10px; border: 4px solid rgb(9, 18, 27); }
+  .l10 { margin: 10px; padding: 11px; border: 0px solid rgb(10, 20, 30); }
+  .l11 { margin: 11px; padding: 12px; border: 1px solid rgb(11, 22, 33); }
+  .l12 { margin: 12px; padding: 13px; border: 2px solid rgb(12, 24, 36); }
+  .l13 { margin: 13px; padding: 14px; border: 3px solid rgb(13, 26, 39); }
+  .l14 { margin: 14px; padding: 15px; border: 4px solid rgb(14, 28, 42); }
+  .l15 { margin: 15px; padding: 16px; border: 0px solid rgb(15, 30, 45); }
+  .l16 { margin: 16px; padding: 17px; border: 1px solid rgb(16, 32, 48); }
+  .l17 { margin: 17px; padding: 18px; border: 2px solid rgb(17, 34, 51); }
+  .l18 { margin: 18px; padding: 19px; border: 3px solid rgb(18, 36, 54); }
+  .l19 { margin: 19px; padding: 20px; border: 4px solid rgb(19, 38, 57); }
+  .l20 { margin: 20px; padding: 21px; border: 0px solid rgb(20, 40, 60); }
+  .l21 { margin: 21px; padding: 22px; border: 1px solid rgb(21, 42, 63); }
+  .l22 { margin: 22px; padding: 23px; border: 2px solid rgb(22, 44, 66); }
+  .l23 { margin: 23px; padding: 24px; border: 3px solid rgb(23, 46, 69); }
+  .l24 { margin: 24px; padding: 25px; border: 4px solid rgb(24, 48, 72); }
+  .l25 { margin: 25px; padding: 26px; border: 0px solid rgb(25, 50, 75); }
+  .l26 { margin: 26px; padding: 27px; border: 1px solid rgb(26, 52, 78); }
+  .l27 { margin: 27px; padding: 28px; border: 2px solid rgb(27, 54, 81); }
+  .l28 { margin: 28px; padding: 29px; border: 3px solid rgb(28, 56, 84); }
+  .l29 { margin: 29px; padding: 30px; border: 4px solid rgb(29, 58, 87); }
+  [class~="layered"] { color: rgb(0, 0, 255); }
+}
+
+.last { color: rgb(10, 20, 30); }

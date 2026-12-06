@@ -1,0 +1,16 @@
+import tailwindcss from '@tailwindcss/vite'
+import CssSplitter from '../../../src/module'
+
+export default defineNuxtConfig({
+  modules: [CssSplitter],
+  css: ['~/assets/main.css'],
+  compatibilityDate: '2026-12-01',
+  vite: {
+    plugins: [tailwindcss()],
+  },
+  cssSplitter: {
+    report: false,
+    cascadeCheck: 'error',
+    layers: true,
+  },
+})
