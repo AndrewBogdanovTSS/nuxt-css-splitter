@@ -73,7 +73,7 @@
     "@nuxt/schema": "^4.7.1",
     "@nuxt/test-utils": "^4.3.3",
     "@tailwindcss/vite": "^4.3.5",
-    "@types/node": "^22.15.0",
+    "@types/node": "^26.0.0",
     "@unocss/nuxt": "^66.13.1",
     "changelogen": "^0.6.2",
     "esbuild": "^0.28.2",
