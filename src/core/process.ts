@@ -1,0 +1,93 @@
+import { formatConflict } from './cascade'
+import { getPartFileName } from './naming'
+import { splitCss } from './split'
+import type { ManifestPart, SplitManifest, SplitOptions } from './types'
+
+export interface ProcessedFileReport {
+  file: string
+  originalSize: number
+  transformedSize: number
+  parts: Array<{ file: string, size: number, layer?: string, media?: string, strategy: string }>
+  warnings: string[]
+  /** Cascade conflicts, formatted. */
+  conflicts: string[]
+}
+
+export interface ProcessResult {
+  /** Source files whose content changed (bundle file name → new content). */
+  updated: Record<string, string>
+  /** New files (bundle file name → content). Parts with equal content share a file. */
+  emitted: Record<string, string>
+  manifest: SplitManifest
+  report: ProcessedFileReport[]
+}
+
+export interface ProcessOptions extends SplitOptions {
+  /**
+   * Directory of the assets inside the bundle (`_nuxt` for the default `buildAssetsDir`).
+   * Manifest entries are relative to it.
+   */
+  assetsDir: string
+}
+
+function relativeTo(dir: string, fileName: string): string {
+  const prefix = dir.replace(/^\/+|\/+$/g, '')
+  if (prefix && fileName.startsWith(`${prefix}/`))
+    return fileName.slice(prefix.length + 1)
+  return fileName
+}
+
+/**
+ * Splits every CSS asset of a client bundle.
+ * File names are bundle-relative and always use forward slashes.
+ */
+export function processCssAssets(assets: Record<string, string>, options: ProcessOptions): ProcessResult {
+  const result: ProcessResult = { updated: {}, emitted: {}, manifest: {}, report: [] }
+
+  for (const fileName of Object.keys(assets).sort()) {
+    const source = assets[fileName]!
+    const split = splitCss(source, options)
+
+    if (split.parts.length === 0) {
+      if (split.warnings.length > 0)
+        result.report.push({ file: fileName, originalSize: source.length, transformedSize: source.length, parts: [], warnings: split.warnings, conflicts: [] })
+      continue
+    }
+
+    const entries: ManifestPart[] = []
+    const fileReport: ProcessedFileReport = {
+      file: fileName,
+      originalSize: source.length,
+      transformedSize: split.css.length,
+      parts: [],
+      warnings: split.warnings,
+      conflicts: split.conflicts.map(formatConflict),
+    }
+
+    for (const part of split.parts) {
+      const partFileName = getPartFileName(fileName, part)
+      result.emitted[partFileName] = part.css
+
+      entries.push({
+        file: relativeTo(options.assetsDir, partFileName),
+        strategy: part.strategy,
+        ...(part.media ? { media: part.media } : {}),
+        ...(part.layer ? { layer: part.layer } : {}),
+      })
+
+      fileReport.parts.push({
+        file: partFileName,
+        size: part.css.length,
+        strategy: part.strategy,
+        ...(part.media ? { media: part.media } : {}),
+        ...(part.layer ? { layer: part.layer } : {}),
+      })
+    }
+
+    result.updated[fileName] = split.css
+    result.manifest[relativeTo(options.assetsDir, fileName)] = entries
+    result.report.push(fileReport)
+  }
+
+  return result
+}
