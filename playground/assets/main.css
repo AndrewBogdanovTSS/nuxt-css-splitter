@@ -1,5 +1,49 @@
-@layer reset, base, components, utilities;
-@layer reset { *, *::before, *::after { box-sizing: border-box; } body { margin: 0; } }
-@layer base { body { font-family: system-ui, sans-serif; color: #222; background: #fafafa; } }
-.title { font-size: 20px; }
-@media (min-width: 1000px) { .title { font-size: 32px; letter-spacing: .02em; text-transform: uppercase; } }
+/*
+ * Cascade layers demo. With the `cssSplitter.layers` config of this playground:
+ *   reset + base            → layer.stable.[hash].css      (blocking, rarely changes)
+ *   components + utilities  → layer.ui.[hash].css          (blocking)
+ *   ... their @media blocks → layer.ui.w-gte-768px.[hash].css (loaded on ≥ 768px only)
+ *   animations              → layer.animations.[hash].css  (loaded when the browser is idle)
+ * The source keeps `@layer reset, base, components, utilities, animations;` so the order holds.
+ */
+@layer reset, base, components, utilities, animations;
+
+@layer reset {
+  *, *::before, *::after { box-sizing: border-box; }
+  body, h1, h2, p, ul { margin: 0; }
+  ul { padding: 0; list-style: none; }
+}
+
+@layer base {
+  body { font-family: system-ui, sans-serif; line-height: 1.5; color: #222; background: #fafafa; padding: 16px; }
+  a { color: #0060df; }
+  code { font-size: .9em; }
+}
+
+@layer components {
+  .card { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin-bottom: 16px; }
+  .card__title { font-size: 18px; margin-bottom: 8px; }
+  .files li { font-family: ui-monospace, monospace; font-size: 13px; word-break: break-all; }
+  @media (min-width: 768px) {
+    .card { padding: 24px; }
+    .card__title { font-size: 22px; }
+  }
+}
+
+@layer utilities {
+  .u-muted { color: #666; }
+  .u-desktop-only { display: none; }
+  @media (min-width: 768px) {
+    .u-desktop-only { display: block; }
+    .u-mobile-only { display: none; }
+  }
+}
+
+@layer animations {
+  @keyframes fade-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  .fade-in { animation: fade-in .6s ease-out both; }
+}
+
+/* unlayered: stays in the source file */
+.title { font-size: 24px; margin-bottom: 16px; }
+@media (min-width: 1000px) { .title { font-size: 36px; letter-spacing: .02em; } }

@@ -8,6 +8,15 @@ export default defineNuxtConfig({
   compatibilityDate: '2026-12-01',
   cssSplitter: {
     minSize: 0,
-    layers: { split: ['reset', 'base'] },
+    layers: {
+      split: {
+        stable: ['reset', 'base'],
+        ui: ['components', 'utilities'],
+        animations: ['animations'],
+      },
+      strategies: {
+        animations: 'idle',
+      },
+    },
   },
 })
