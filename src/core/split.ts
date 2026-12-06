@@ -1,0 +1,467 @@
+import postcss from 'postcss'
+import type { AtRule, ChildNode, Container, Root } from 'postcss'
+
+import { findCascadeConflicts } from './cascade'
+import { collectLayerOrder, getLayerBlockName, getLayerGroup } from './layers'
+import { orderParts } from './order'
+import { getMediaStrategy, isMediaSelected, normalizeMediaQuery } from './media'
+import { getSizeLimit } from './options'
+import { byteLength, measureSize } from './size'
+import type { LoadStrategy, PartInfo, SizeUnit, SplitOptions, SplitPart, SplitResult } from './types'
+
+const BASE_KEY = '|'
+const CONDITIONAL_AT_RULES = new Set(['media', 'supports', 'container', 'scope', 'when', 'else'])
+const STAY_AT_RULES = new Set(['charset', 'import', 'namespace'])
+
+interface Context {
+  /** Containers from the root down to the parent of the current node. */
+  ancestors: Container[]
+  /**
+   * Full name of the enclosing cascade layer:
+   * `undefined` outside of layers, `null` inside an anonymous layer.
+   */
+  layer: string | null | undefined
+  /** Extraction group of the enclosing layer. */
+  layerGroup?: string
+  /**
+   * Query of the outermost enclosing `@media`:
+   * `undefined` when there is none, `null` when it is not selected for extraction.
+   */
+  media: string | null | undefined
+  /** Inside a conditional at-rule (affects the layer order of the stylesheet). */
+  conditional: boolean
+}
+
+interface Leaf {
+  node: ChildNode
+  ancestors: Container[]
+  key: string
+  size: number
+}
+
+interface Features {
+  media: boolean
+  layer: boolean
+  anonymousLayer: boolean
+}
+
+function isLayerBlock(node: ChildNode): node is AtRule {
+  return node.type === 'atrule' && node.name.toLowerCase() === 'layer' && !!node.nodes
+}
+
+function isMediaBlock(node: ChildNode): node is AtRule {
+  return node.type === 'atrule' && node.name.toLowerCase() === 'media' && !!node.nodes
+}
+
+/** Which split boundaries are inside each container (single post-order pass). */
+function collectFeatures(root: Root): WeakMap<Container, Features> {
+  const map = new WeakMap<Container, Features>()
+
+  const visit = (container: Container): Features => {
+    const features: Features = { media: false, layer: false, anonymousLayer: false }
+    container.each((child) => {
+      if (child.type !== 'atrule' && child.type !== 'rule')
+        return
+      if (isMediaBlock(child))
+        features.media = true
+      if (isLayerBlock(child)) {
+        features.layer = true
+        if (getLayerBlockName(child) === null)
+          features.anonymousLayer = true
+      }
+      if (child.nodes) {
+        const nested = visit(child)
+        features.media ||= nested.media
+        features.layer ||= nested.layer
+        features.anonymousLayer ||= nested.anonymousLayer
+      }
+    })
+    map.set(container, features)
+    return features
+  }
+
+  visit(root)
+  return map
+}
+
+function getKey(ctx: Context, options: SplitOptions): string {
+  if (ctx.layer === null)
+    return BASE_KEY
+
+  const media = typeof ctx.media === 'string' ? ctx.media : ''
+
+  if (ctx.layerGroup !== undefined)
+    return `${ctx.layerGroup}|${options.layers.combineWithMedia ? media : ''}`
+
+  return `|${media}`
+}
+
+function parseKey(key: string): { layer?: string, media?: string } {
+  const index = key.indexOf('|')
+  const layer = key.slice(0, index)
+  const media = key.slice(index + 1)
+  return {
+    ...(layer ? { layer } : {}),
+    ...(media ? { media } : {}),
+  }
+}
+
+function getStrategy(key: string, options: SplitOptions): LoadStrategy {
+  const { layer, media } = parseKey(key)
+  if (media)
+    return getMediaStrategy(media, options.media)
+  return options.layers.strategies[layer!] ?? options.layers.strategy
+}
+
+/**
+ * Splits a stylesheet into the part that stays in place and the parts that are moved
+ * into dedicated files (by media query and/or cascade layer).
+ *
+ * Every moved node keeps its full chain of wrappers (`@layer`, `@supports`, `@media`,
+ * nesting selectors, ...), so a part behaves exactly as it did in the source file when it is
+ * loaded right after it. When the stylesheet uses named cascade layers, their order is
+ * declared at the top of the source, so moving layered content never changes the layer order.
+ */
+export function splitCss(source: string, options: SplitOptions): SplitResult {
+  const root = postcss.parse(source)
+  const warnings: string[] = []
+  const features = collectFeatures(root)
+  const rootFeatures = features.get(root)!
+
+  const wantsMedia = options.media.enabled && rootFeatures.media
+  const wantsLayers = options.layers.enabled && rootFeatures.layer
+
+  const layerOrder = rootFeatures.layer ? collectLayerOrder(root) : []
+
+  if (!wantsMedia && !wantsLayers)
+    return { css: source, parts: [], layerOrder, warnings, conflicts: [] }
+
+  const leaves: Leaf[] = []
+  const conditionalLayers = new Set<string>()
+
+  const enters = (node: ChildNode, ctx: Context): Context => {
+    if (node.type !== 'atrule')
+      return ctx
+
+    const name = node.name.toLowerCase()
+
+    if (name === 'layer' && node.nodes) {
+      const own = getLayerBlockName(node)
+      const layer = own === null || ctx.layer === null
+        ? null
+        : ctx.layer ? `${ctx.layer}.${own}` : own
+
+      if (layer && ctx.conditional)
+        conditionalLayers.add(layer)
+
+      return {
+        ...ctx,
+        layer,
+        layerGroup: ctx.layerGroup ?? (layer ? getLayerGroup(layer, options.layers) : undefined),
+      }
+    }
+
+    if (name === 'media' && ctx.media === undefined) {
+      const query = normalizeMediaQuery(node.params)
+      return {
+        ...ctx,
+        media: isMediaSelected(query, options.media) ? query : null,
+        conditional: true,
+      }
+    }
+
+    if (CONDITIONAL_AT_RULES.has(name))
+      return { ...ctx, conditional: true }
+
+    return ctx
+  }
+
+  /** Whether a node has to be descended into, because something inside can get another key. */
+  const mustDescend = (node: ChildNode, ctx: Context): boolean => {
+    if (!('nodes' in node) || !node.nodes || ctx.layer === null)
+      return false
+    const f = features.get(node)
+    if (!f)
+      return false
+    if (f.anonymousLayer)
+      return true
+    if (wantsMedia && f.media && ctx.media === undefined)
+      return true
+    if (wantsLayers && f.layer && ctx.layerGroup === undefined)
+      return true
+    return false
+  }
+
+  const walk = (container: Container, ctx: Context) => {
+    container.each((node) => {
+      if (node.type === 'atrule') {
+        const name = node.name.toLowerCase()
+        // Never moved: they have to stay at the top of the source / they define the layer order.
+        if (STAY_AT_RULES.has(name) || (name === 'layer' && !node.nodes))
+          return
+      }
+
+      const nodeCtx = enters(node, ctx)
+
+      if (mustDescend(node, nodeCtx)) {
+        walk(node as Container, { ...nodeCtx, ancestors: [...ctx.ancestors, node as Container] })
+        return
+      }
+
+      const key = getKey(nodeCtx, options)
+      if (key === BASE_KEY) {
+        if (nodeCtx.layer === null && ctx.layer !== null && wantsMedia && features.get(node as Container)?.media)
+          warnings.push('Media queries inside an anonymous cascade layer are not extracted.')
+        return
+      }
+
+      leaves.push({ node, ancestors: ctx.ancestors, key, size: byteLength(node.toString()) })
+    })
+  }
+
+  walk(root, { ancestors: [], layer: undefined, media: undefined, conditional: false })
+
+  // Decide which parts are big enough, measuring the files they would be.
+  const infos = new Map<string, PartInfo & { strategy: LoadStrategy }>()
+  const leavesByKey = new Map<string, Leaf[]>()
+  for (const leaf of leaves) {
+    let list = leavesByKey.get(leaf.key)
+    if (!list) {
+      list = []
+      leavesByKey.set(leaf.key, list)
+      infos.set(leaf.key, { ...parseKey(leaf.key), strategy: getStrategy(leaf.key, options) })
+    }
+    list.push(leaf)
+  }
+
+  const builtCss = new Map<string, string>()
+  const extracted = new Set<string>()
+  const small: string[] = []
+  for (const [key, list] of leavesByKey) {
+    const css = buildPart(list).toString().trim()
+    builtCss.set(key, css)
+    if (measureSize(css, options.sizeUnit) >= getSizeLimit('minSize', publicInfo(infos.get(key)!), options))
+      extracted.add(key)
+    else
+      small.push(key)
+  }
+
+  if (options.media.mergeSmall)
+    mergeSmallParts(small)
+
+  if (extracted.size === 0)
+    return { css: source, parts: [], layerOrder, warnings, conflicts: [] }
+
+  const movedLeaves = leaves.filter(leaf => extracted.has(leaf.key))
+  const movedKeys = new Map<ChildNode, string>(movedLeaves.map(leaf => [leaf.node, leaf.key]))
+  const partOrder = orderParts(movedLeaves)
+  const conflicts = options.cascadeCheck === false ? [] : findCascadeConflicts(root, node => movedKeys.get(node), partOrder)
+
+  // Remove the moved nodes from the source.
+  const touched = new Set<Container>()
+  let movesLayeredContent = false
+
+  for (const leaf of movedLeaves) {
+    for (const ancestor of leaf.ancestors) {
+      touched.add(ancestor)
+      if (isLayerBlock(ancestor as unknown as ChildNode))
+        movesLayeredContent = true
+    }
+    if (isLayerBlock(leaf.node) || (leaf.node.type !== 'decl' && features.get(leaf.node as Container)?.layer))
+      movesLayeredContent = true
+    leaf.node.remove()
+  }
+
+  // Remove wrappers that became empty (deepest first).
+  ;[...touched]
+    .reverse()
+    .forEach((container) => {
+      if (container.nodes?.length === 0 && 'remove' in container)
+        (container as unknown as ChildNode).remove()
+    })
+
+  if (movesLayeredContent && layerOrder.length > 0) {
+    prependLayerOrder(root, layerOrder)
+    const conditional = layerOrder.filter(l => conditionalLayers.has(l))
+    if (conditional.length > 0)
+      warnings.push(`Cascade layers first declared inside conditional rules: ${conditional.join(', ')}. Their order is now declared unconditionally.`)
+    if (rootFeatures.anonymousLayer)
+      warnings.push('The stylesheet has anonymous cascade layers: declaring the named layer order at the top may move named layers before them.')
+  }
+
+  fixStatementSemicolons([root, ...touched])
+
+  const parts: SplitPart[] = []
+  for (const key of partOrder) {
+    const { strategy, ...info } = infos.get(key)!
+    const base = { key, ...(info.layer ? { layer: info.layer } : {}), ...(info.media ? { media: info.media } : {}), strategy }
+    const css = builtCss.get(key)!
+    const maxSize = getSizeLimit('maxSize', publicInfo(infos.get(key)!), options)
+    const chunks = measureSize(css, options.sizeUnit) > maxSize
+      ? chunkLeaves(leavesByKey.get(key)!, css, maxSize, options.sizeUnit)
+      : [css]
+    chunks.forEach((chunk, index) => parts.push({
+      ...base,
+      css: chunk,
+      ...(chunks.length > 1 ? { chunk: [index + 1, chunks.length] as [number, number] } : {}),
+    }))
+  }
+
+  return { css: root.toString(), parts, layerOrder, warnings: [...new Set(warnings)], conflicts }
+
+  /**
+   * Merges small media parts of the same layer group and load strategy into one part,
+   * loaded when any of their queries matches.
+   */
+  function mergeSmallParts(keys: string[]) {
+    const groups = new Map<string, string[]>()
+    for (const key of keys) {
+      const info = infos.get(key)!
+      if (!info.media)
+        continue
+      const group = `${info.layer ?? ''}|${info.strategy}`
+      groups.set(group, [...(groups.get(group) ?? []), key])
+    }
+
+    for (const members of groups.values()) {
+      if (members.length < 2)
+        continue
+      const first = infos.get(members[0]!)!
+      const info: PartInfo & { strategy: LoadStrategy } = {
+        ...(first.layer ? { layer: first.layer } : {}),
+        media: members.map(key => infos.get(key)!.media!).join(', '),
+        merged: true,
+        strategy: first.strategy,
+      }
+      const memberSet = new Set(members)
+      const list = leaves.filter(leaf => memberSet.has(leaf.key))
+      const css = buildPart(list).toString().trim()
+      if (measureSize(css, options.sizeUnit) < getSizeLimit('minSize', publicInfo(info), options))
+        continue
+
+      const key = `${MERGED_KEY_PREFIX}${info.layer ?? ''}|${info.media}`
+      list.forEach((leaf) => {
+        leaf.key = key
+      })
+      infos.set(key, info)
+      leavesByKey.set(key, list)
+      builtCss.set(key, css)
+      extracted.add(key)
+    }
+  }
+}
+
+const MERGED_KEY_PREFIX = '\0merged:'
+
+function publicInfo({ strategy: _, ...info }: PartInfo & { strategy: LoadStrategy }): PartInfo {
+  return info
+}
+
+/** A part made of the given leaves, each one inside clones of its wrappers. */
+function buildPart(leaves: Leaf[]): Root {
+  const root = postcss.root()
+  const clones = new Map<Container, Container>()
+
+  for (const leaf of leaves) {
+    let parent: Container = root
+    for (const ancestor of leaf.ancestors) {
+      let clone = clones.get(ancestor)
+      if (!clone) {
+        clone = (ancestor as unknown as ChildNode).clone() as unknown as Container
+        clone.removeAll()
+        parent.append(clone)
+        clones.set(ancestor, clone)
+      }
+      parent = clone
+    }
+    parent.append(leaf.node.clone())
+  }
+
+  fixStatementSemicolons([root, ...clones.values()])
+  return root
+}
+
+/**
+ * Splits the leaves of a part bigger than `maxSize` into consecutive chunks of about the
+ * same size. A chunk that is still too big is split again, a single leaf is never split.
+ */
+function chunkLeaves(parentLeaves: Leaf[], css: string, maxSize: number, unit: SizeUnit): string[] {
+  const leaves = expandLeaves(parentLeaves)
+  if (leaves.length < 2)
+    return [css]
+
+  const raw = byteLength(css)
+  // For gzip, the limit is converted to raw bytes with the compression ratio of the whole part.
+  const ratio = unit === 'gzip' ? measureSize(css, unit) / raw : 1
+  const count = Math.max(2, Math.ceil(raw * ratio / maxSize))
+  const total = leaves.reduce((sum, leaf) => sum + leaf.size, 0)
+  const target = total / count
+
+  const groups: Leaf[][] = Array.from({ length: count }, () => [])
+  let offset = 0
+  for (const leaf of leaves) {
+    // A leaf goes to the chunk its middle falls into.
+    const index = Math.min(count - 1, Math.floor((offset + leaf.size / 2) / target))
+    groups[index]!.push(leaf)
+    offset += leaf.size
+  }
+
+  return groups
+    .filter(group => group.length > 0)
+    .flatMap((group) => {
+      const chunk = buildPart(group).toString().trim()
+      return measureSize(chunk, unit) > maxSize && group.length > 1
+        ? chunkLeaves(group, chunk, maxSize, unit)
+        : [chunk]
+    })
+}
+
+/**
+ * Replaces leaves that are grouping at-rules (`@media`, `@layer`, `@supports`, ...) by their
+ * children, recursively, so a part made of one big `@media` block can be chunked.
+ * Style rules, `@keyframes`, `@font-face` etc. are never split.
+ */
+function expandLeaves(leaves: Leaf[]): Leaf[] {
+  return leaves.flatMap((leaf) => {
+    const node = leaf.node
+    if (node.type !== 'atrule' || !node.nodes?.length)
+      return [leaf]
+    const name = node.name.toLowerCase()
+    if (name !== 'layer' && !CONDITIONAL_AT_RULES.has(name))
+      return [leaf]
+    const ancestors = [...leaf.ancestors, node as Container]
+    return expandLeaves(node.nodes.map(child => ({ node: child, ancestors, key: leaf.key, size: byteLength(child.toString()) })))
+  })
+}
+
+function prependLayerOrder(root: Root, order: string[]) {
+  const statement = postcss.atRule({ name: 'layer', params: order.join(', ') })
+  statement.raws.afterName = ' '
+  statement.raws.between = ''
+  statement.raws.semicolon = true
+
+  const first = root.first
+  if (first?.type === 'atrule' && first.name.toLowerCase() === 'layer' && !first.nodes
+    && first.params.replace(/\s/g, '') === order.join(',')) {
+    return
+  }
+
+  if (first?.type === 'atrule' && first.name.toLowerCase() === 'charset')
+    first.after(statement)
+  else
+    root.prepend(statement)
+
+  statement.raws.before = ''
+  const next = statement.next()
+  if (next && !next.raws.before)
+    next.raws.before = ''
+}
+
+/** A body-less at-rule that became the last child must keep its `;`. */
+function fixStatementSemicolons(containers: Iterable<Container>) {
+  for (const container of containers) {
+    const last = container.last
+    if (last?.type === 'atrule' && !last.nodes)
+      container.raws.semicolon = true
+  }
+}

@@ -1,14 +1,89 @@
+import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { describe, it, expect } from 'vitest'
-import { setup, $fetch } from '@nuxt/test-utils/e2e'
+import { join } from 'pathe'
+import { describe, expect, it } from 'vitest'
+import { $fetch, createPage, setup } from '@nuxt/test-utils/e2e'
 
-describe('basic fixture', async () => {
-  await setup({
-    rootDir: fileURLToPath(new URL('../fixtures/basic', import.meta.url)),
+import { getPublicDir } from './utils/context'
+import { BOX_COLORS, VIEWPORTS, getBackground, getSplitLinks } from './utils/browser'
+
+const rootDir = fileURLToPath(new URL('../fixtures/basic', import.meta.url))
+
+describe('basic: media queries', async () => {
+  await setup({ rootDir, browser: true })
+
+  it('writes split files and removes media queries from sources', async () => {
+    const publicDir = getPublicDir()
+    const files = await readdir(join(publicDir, '_nuxt'))
+    const splitFiles = files.filter(f => /\.w-gte-\d+px\.\w{8}\.css$/.test(f))
+    expect(splitFiles.length).toBeGreaterThanOrEqual(3)
+
+    for (const file of files.filter(f => f.endsWith('.css') && !splitFiles.includes(f) && !f.includes('.print.'))) {
+      const css = await readFile(join(publicDir, '_nuxt', file), 'utf8')
+      expect(css, file).not.toMatch(/@media[^{]*(min-width|width>=)/)
+    }
   })
 
-  it('renders the index page', async () => {
+  it('renders the loader before stylesheets and links of the link strategy (print)', async () => {
     const html = await $fetch<string>('/')
-    expect(html).toContain('<div>basic</div>')
+    const loader = html.indexOf('<script data-css-splitter>')
+    const firstStylesheet = html.search(/<link[^>]+rel="stylesheet"/)
+    expect(loader).toBeGreaterThan(-1)
+    expect(loader).toBeLessThan(firstStylesheet)
+    expect(html).toMatch(/<link rel="stylesheet" href="\/_nuxt\/[\w-]+\.print\.\w{8}\.css" media="print"[^>]*data-css-splitter>/)
+    expect(html).toContain('data-css-split ')
+  })
+
+  for (const [name, viewport] of Object.entries(VIEWPORTS) as Array<[keyof typeof VIEWPORTS, typeof VIEWPORTS[keyof typeof VIEWPORTS]]>) {
+    it(`applies the right styles on a ${name} screen (SSR)`, async () => {
+      const page = await createPage('/', { viewport })
+      await expect.poll(() => getBackground(page, '.box')).toBe(BOX_COLORS[name])
+
+      const links = await getSplitLinks(page)
+      // `.box` media files of the page CSS: none on small screens, 1000px on medium, both on large.
+      const expected = { small: 0, medium: 1, large: 2 }[name]
+      expect(links.filter(l => /\/box\.w-gte-\d+px\./.test(l))).toHaveLength(expected)
+      // Media files are inserted right after their source stylesheet.
+      if (expected > 0) {
+        const order = await page.$$eval('link[rel=stylesheet]', ls => ls.map(l => l.getAttribute('href') ?? ''))
+        const source = order.findIndex(h => /\/box\.[\w-]+\.css$/.test(h) && !h.includes('w-gte') && !h.includes('print'))
+        expect(order[source + 1]).toMatch(/\/box\.w-gte-1000px\./)
+      }
+      await page.close()
+    })
+
+    it(`applies the right styles on a ${name} screen (prerendered)`, async () => {
+      const html = await readFile(join(getPublicDir(), 'prerendered/index.html'), 'utf8')
+      expect(html).toContain('<script data-css-splitter>')
+
+      const page = await createPage('/prerendered', { viewport })
+      await expect.poll(() => getBackground(page, '.box')).toBe(BOX_COLORS[name])
+      await page.close()
+    })
+  }
+
+  it('loads media files of lazily loaded CSS on client-side navigation', async () => {
+    const page = await createPage('/', { viewport: VIEWPORTS.medium })
+    await page.click('#to-lazy')
+    await page.waitForSelector('.lazy')
+    await expect.poll(() => getBackground(page, '.lazy')).toBe('rgb(0, 128, 0)')
+    await page.close()
+  })
+
+  it('loads media files when the viewport starts to match', async () => {
+    const page = await createPage('/', { viewport: VIEWPORTS.small })
+    await expect.poll(() => getBackground(page, '.box')).toBe(BOX_COLORS.small)
+    await page.setViewportSize(VIEWPORTS.large)
+    await expect.poll(() => getBackground(page, '.box')).toBe(BOX_COLORS.large)
+    await page.setViewportSize(VIEWPORTS.small)
+    await expect.poll(() => getBackground(page, '.box')).toBe(BOX_COLORS.small)
+    await page.close()
+  })
+
+  it('applies print styles', async () => {
+    const page = await createPage('/', { viewport: VIEWPORTS.medium })
+    await page.emulateMedia({ media: 'print' })
+    await expect.poll(() => getBackground(page, '.box')).toBe('rgb(255, 255, 255)')
+    await page.close()
   })
 })
