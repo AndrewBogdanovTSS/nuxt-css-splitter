@@ -1,0 +1,27 @@
+@layer theme, base, components, utilities;
+
+@layer theme {
+  :root {
+    --brand: rgb(0, 0, 255);
+    --accent: rgb(0, 128, 0);
+    --surface: rgb(245, 222, 179);
+    --text: rgb(34, 34, 34);
+  }
+}
+
+@layer base {
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; color: var(--text); font-family: sans-serif; line-height: 1.5; }
+  /* would win over .u-bg if the layer order was lost: base is loaded from a later file */
+  div { background-color: rgb(255, 0, 0) !important; }
+  div { background-color: rgb(1, 2, 3); }
+}
+
+@layer utilities {
+  .u-bg { background-color: var(--surface); padding: 8px; }
+  @media (min-width: 1000px) {
+    .u-bg { background-color: var(--brand); padding: 16px; border-radius: 8px; }
+  }
+}
+
+.plain { color: var(--accent); }

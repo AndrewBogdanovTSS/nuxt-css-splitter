@@ -1,0 +1,5 @@
+@layer reset, base, components, utilities;
+@layer reset { *, *::before, *::after { box-sizing: border-box; } body { margin: 0; } }
+@layer base { body { font-family: system-ui, sans-serif; color: #222; background: #fafafa; } }
+.title { font-size: 20px; }
+@media (min-width: 1000px) { .title { font-size: 32px; letter-spacing: .02em; text-transform: uppercase; } }
