@@ -1,9 +1,176 @@
 # nuxt-css-splitter
 
+[![npm version][npm-version-src]][npm-version-href]
+[![License][license-src]][license-href]
+[![Nuxt][nuxt-src]][nuxt-href]
+
 Nuxt 4 module that splits the CSS of your production build by **media queries** and **cascade layers** (`@layer`) into dedicated files, and loads them only when they are needed.
 
-> Work in progress.
+- 📱 **Media queries**: `@media (min-width: 1024px) { … }` moves to its own file, which mobile devices never download.
+- 🧱 **Cascade layers**: stable layers (`theme`, `base`, `reset`) get their own content-hashed files, so they stay in the browser cache across deployments. Equal layers of different CSS chunks share one file.
+- 🔀 **Layer × media**: `@layer utilities { @media (min-width: 48rem) { … } }` is split by both.
+- ⚙️ **Load strategies**: `js` (on `matchMedia`), `link` (native `media` attribute), `blocking`, `async`, `idle`.
+- 🛡️ **Safe**: wrappers (`@layer`, `@supports`, nesting) are kept, the layer order is preserved, and a cascade check warns when moving a rule changes which declaration wins.
+- 🚀 **SSR, prerender, `nuxt generate`, `ssr: false`**, `baseURL` and `cdnURL`, client-side navigation (lazily loaded CSS).
+
+## How it works
+
+1. During `nuxt build`, a client-only Vite plugin rewrites the CSS assets right before they are written (`generateBundle`): matching `@media` / `@layer` blocks move to new files next to the source, and a manifest records which parts belong to which source file.
+2. Nitro copies the final files and serves them as usual (no post-processing of `.output`).
+3. A Nitro plugin (`render:html`) renders the parts that are loaded by `<link>` (`link` / `blocking` strategies) right after their source stylesheet, and inlines a small loader (~1.8 kB) before the first stylesheet.
+4. The loader watches `<link rel="stylesheet">` tags (including the ones Vite adds when a lazy page is loaded) and inserts the remaining parts right after their source, when their media query matches.
+
+Every part is inserted right after its source stylesheet, so the order between CSS files of the page is the same as before.
+
+## Setup
+
+```bash
+npx nuxt module add nuxt-css-splitter
+```
+
+or
+
+```bash
+pnpm add -D nuxt-css-splitter
+```
+
+```ts
+// nuxt.config.ts
+export default defineNuxtConfig({
+  modules: ['nuxt-css-splitter'],
+})
+```
+
+With the defaults, media queries are split and loaded with `matchMedia` (`print` uses a native `<link media="print">`), cascade layers are not split.
+
+> The module only works in production builds (`nuxt build`, `nuxt generate`). Nothing is split in `nuxt dev`.
+
+## Options
+
+```ts
+export default defineNuxtConfig({
+  modules: ['nuxt-css-splitter'],
+  cssSplitter: {
+    // Parts smaller than this (bytes) stay in the source file.
+    minSize: 100,
+
+    media: {
+      enabled: true,
+      // 'js': loaded only when the query matches (saves bandwidth)
+      // 'link': <link media="…">, the browser downloads it with a low priority, no JS needed
+      strategy: 'js',
+      overrides: [{ match: 'print', strategy: 'link' }],
+      // strings (substring), RegExps or functions, matched against the normalized query
+      include: [],
+      exclude: [/prefers-color-scheme/],
+    },
+
+    layers: {
+      enabled: true,
+      // 'all' | ['theme', 'base'] | { stable: ['theme', 'base'], ui: ['components'] }
+      split: 'all',
+      // 'blocking' | 'async' | 'idle'
+      strategy: 'blocking',
+      strategies: { animations: 'idle' },
+      // also split media queries inside extracted layers into `layer × media` files
+      combineWithMedia: true,
+    },
+
+    // 'warn' | 'error' | false
+    cascadeCheck: 'warn',
+    // Turn off Nuxt `features.inlineStyles`, so page CSS is linked (and can be split).
+    disableInlineStyles: true,
+    // Print what was split after the client build.
+    report: true,
+  },
+})
+```
+
+`media: false` and `layers: true` are shorthands.
+
+### Load strategies
+
+| Strategy | How | Use for |
+|---|---|---|
+| `js` | The loader inserts `<link media="…">` when `matchMedia(query)` matches, now or later (resize, rotation). | Media queries in mobile-first CSS: devices that never match never download the file. |
+| `link` | `<link rel="stylesheet" media="…">` rendered by the server. The browser downloads it with a low priority and does not block rendering when the query does not match. | `print`, or when you want no JavaScript involved. |
+| `blocking` | A regular `<link rel="stylesheet">` rendered right after the source. | Layers: you only want caching and deduplication. |
+| `async` | Inserted by the loader right away, does not block rendering. | Non-critical layers (may cause a flash of unstyled content). |
+| `idle` | Inserted by the loader in `requestIdleCallback`. | Animations, widgets below the fold. |
+
+## Cascade layers
+
+Tailwind CSS v4, UnoCSS (`outputToCssLayers`) and Nuxt UI put their CSS in layers:
+
+```css
+@layer theme, base, components, utilities;
+@layer theme { :root { --color-blue-600: … } }
+@layer base { *, ::before, ::after { box-sizing: border-box } }
+@layer utilities { .p-2 { … } @media (width >= 48rem) { .md\:p-8 { … } } }
+```
+
+With `layers: true` this becomes:
+
+| File | Content | Changes when |
+|---|---|---|
+| `entry.[hash].css` | `@layer theme, base, components, utilities;` + unlayered CSS | the app changes |
+| `layer.theme.[hash].css` | `@layer theme { … }` | design tokens change |
+| `layer.base.[hash].css` | `@layer base { … }` | almost never |
+| `layer.utilities.[hash].css` | `@layer utilities { … }` | utilities change |
+| `layer.utilities.w-gte-48rem.[hash].css` | `@layer utilities { @media (width >= 48rem) { … } }`, loaded on wide screens only | responsive utilities change |
+
+File names of the parts only depend on their own content, so `layer.base.*.css` keeps its URL (and its browser cache) when you change a component.
+
+### The layer order is preserved
+
+The order of cascade layers is the order in which their names first appear. Moving `@layer base { … }` to a file loaded after the source could change it. So whenever layered content is moved, the module declares the full layer order at the top of the source (`@layer theme, base, components, utilities;`), and the order no longer depends on which file loads first.
+
+Anonymous layers (`@layer { … }`) are never moved: a moved anonymous layer would be a different layer.
+
+> "Cascade layers" here means CSS `@layer`, not [Nuxt layers](https://nuxt.com/docs/getting-started/layers).
+
+## Cascade check
+
+Moving a rule into a file that is loaded later can change which declaration wins:
+
+```css
+@media (min-width: 1000px) { .title { color: blue } }
+.title { color: red } /* red always won, after the split blue wins on wide screens */
+```
+
+The build report lists such declarations (`cascadeCheck: 'warn'`), or the build fails (`cascadeCheck: 'error'`). The check compares equal selectors in the same layer, it does not compute specificity. Mobile-first CSS (base styles first, `min-width` queries after) has no such conflicts.
+
+## Limitations
+
+- Production builds only.
+- Inlined `<style>` tags are not split; `disableInlineStyles` (default) makes Nuxt link page CSS instead.
+- Nuxt Islands (`<NuxtIsland>`) responses are not handled yet.
+- Media queries inside anonymous layers are not split.
+- Specificity is not part of the cascade check.
+
+## Development
+
+```bash
+pnpm install
+pnpm dev:prepare     # stub the module, prepare the playground
+pnpm dev:build       # build the playground (the module is a no-op in dev)
+pnpm test            # unit + e2e (Playwright, Chromium)
+pnpm lint
+pnpm build:loader    # after changing src/client/loader.ts
+```
+
+## Credits
+
+The idea of extracting media queries into files loaded on demand comes from [css-media-splitter](https://github.com/levchak0910/css-media-splitter) by Levcsák Sándor and [postcss-extract-media-query](https://github.com/SassNinja/postcss-extract-media-query). This module is a new implementation for Nuxt 4.
 
 ## License
 
 [MIT](./LICENSE)
+
+<!-- Badges -->
+[npm-version-src]: https://img.shields.io/npm/v/nuxt-css-splitter/latest.svg?style=flat&colorA=020420&colorB=00DC82
+[npm-version-href]: https://npmjs.com/package/nuxt-css-splitter
+[license-src]: https://img.shields.io/npm/l/nuxt-css-splitter.svg?style=flat&colorA=020420&colorB=00DC82
+[license-href]: https://npmjs.com/package/nuxt-css-splitter
+[nuxt-src]: https://img.shields.io/badge/Nuxt-020420?logo=nuxt.js
+[nuxt-href]: https://nuxt.com
