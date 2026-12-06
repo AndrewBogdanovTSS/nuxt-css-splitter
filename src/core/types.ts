@@ -16,6 +16,25 @@ export type LayerStrategy = Extract<LoadStrategy, 'blocking' | 'async' | 'idle'>
 
 export type MediaMatcher = string | RegExp | ((query: string) => boolean)
 
+/** What a size limit is measured in. */
+export type SizeUnit = 'bytes' | 'gzip'
+
+/** A part as size limit functions see it. */
+export interface PartInfo {
+  /** Layer group (file) name, for layer parts. */
+  layer?: string
+  /** Media query (a comma-separated list for merged parts). */
+  media?: string
+  /** Whether the part is made of several small media parts (`media.mergeSmall`). */
+  merged?: boolean
+}
+
+/**
+ * A size limit: a number for every part, or a function that returns the limit of a part
+ * (`undefined` falls back to the `media` / `layers` limit, then to the default).
+ */
+export type SizeLimit = number | ((part: PartInfo) => number | undefined)
+
 export interface MediaSplitOptions {
   /** @default true */
   enabled: boolean
@@ -31,6 +50,18 @@ export interface MediaSplitOptions {
   include: MediaMatcher[]
   /** Queries matching one of these are never extracted. */
   exclude: MediaMatcher[]
+  /** `minSize` of media parts (overrides the top-level number). */
+  minSize?: number
+  /** `maxSize` of media parts (overrides the top-level number). */
+  maxSize?: number
+  /**
+   * Media parts smaller than `minSize` are merged into one part per source file (and layer group,
+   * and load strategy) instead of staying in the source. The merged part is loaded when any of its
+   * queries matches; every rule keeps its own `@media` wrapper, so it only applies when its own
+   * query matches. When the merged part is still smaller than `minSize`, it stays in the source.
+   * @default false
+   */
+  mergeSmall: boolean
 }
 
 export interface LayerSplitOptions {
@@ -50,11 +81,22 @@ export interface LayerSplitOptions {
   strategies: Record<string, LayerStrategy>
   /** Split media queries inside extracted layers into `layer × media` files. @default true */
   combineWithMedia: boolean
+  /** `minSize` of layer parts, `layer × media` parts included (overrides the top-level number). */
+  minSize?: number
+  /** `maxSize` of layer parts, `layer × media` parts included (overrides the top-level number). */
+  maxSize?: number
 }
 
 export interface SplitOptions {
-  /** Parts smaller than this many bytes stay in the source file. @default 100 */
-  minSize: number
+  /** Parts smaller than this stay in the source file. @default 100 */
+  minSize: SizeLimit
+  /** Parts bigger than this are split into several files, loaded one after another. @default Infinity */
+  maxSize: SizeLimit
+  /**
+   * Unit of `minSize` / `maxSize`: UTF-8 `bytes` of the part file (wrappers included),
+   * or its `gzip` size. @default 'bytes'
+   */
+  sizeUnit: SizeUnit
   /** Look for declarations whose winner changes because of the split. @default true */
   cascadeCheck?: boolean
   media: MediaSplitOptions
@@ -69,6 +111,8 @@ export interface SplitPart {
   media?: string
   strategy: LoadStrategy
   css: string
+  /** `[index, count]` (1-based) when a part bigger than `maxSize` was split into several files. */
+  chunk?: [index: number, count: number]
 }
 
 export interface SplitResult {

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { resolveSplitOptions } from '../../src/core/options'
+import { getSizeLimit, resolveSplitOptions } from '../../src/core/options'
 import type { UserSplitOptions } from '../../src/core/options'
+import { measureSize } from '../../src/core/size'
 import { splitCss } from '../../src/core/split'
 
 const split = (css: string, options: UserSplitOptions = {}) => splitCss(css, resolveSplitOptions({ minSize: 0, ...options }))
@@ -277,5 +278,159 @@ describe('splitCss: order of parts', () => {
   it('ignores declarations of other layers and other importance', () => {
     const css = '@media (b){.x{color:red!important}}@media (a){.y{color:blue}}@layer l{@media (b){.z{margin:0}}}'
     expect(split(css).parts.map(p => p.media)).toEqual(['(b)', '(a)'])
+  })
+})
+
+describe('size limits', () => {
+  const rule = (selector: string, n = 1) => `${selector}{${Array.from({ length: n }, (_, i) => `--v${i}:${i}px`).join(';')}}`
+
+  it('measures the part file, wrappers included', () => {
+    const css = '@supports (display:grid){@media (min-width:1000px){.a{gap:1px}}}'
+    const part = '@supports (display:grid){@media (min-width:1000px){.a{gap:1px}}}'
+    expect(split(css, { minSize: part.length }).parts).toHaveLength(1)
+    expect(split(css, { minSize: part.length + 1 }).parts).toHaveLength(0)
+  })
+
+  it('measures UTF-8 bytes', () => {
+    const css = '@media print{.a::before{content:"ёё"}}'
+    expect(split(css, { minSize: css.length + 2 }).parts).toHaveLength(1)
+    expect(split(css, { minSize: css.length + 3 }).parts).toHaveLength(0)
+  })
+
+  it('measures the gzip size with sizeUnit: gzip', () => {
+    const css = `@media print{${rule('.a', 50)}}`
+    const gzip = measureSize(css, 'gzip')
+    expect(gzip).toBeLessThan(css.length)
+    expect(split(css, { minSize: gzip, sizeUnit: 'gzip' }).parts).toHaveLength(1)
+    expect(split(css, { minSize: gzip + 1, sizeUnit: 'gzip' }).parts).toHaveLength(0)
+  })
+
+  it('resolves limits: function, then axis, then top-level number', () => {
+    const options = resolveSplitOptions({
+      minSize: part => part.media === 'print' ? 1 : undefined,
+      media: { minSize: 50 },
+      layers: { minSize: 500, maxSize: 0 },
+      maxSize: 1000,
+    })
+    expect(getSizeLimit('minSize', { media: 'print' }, options)).toBe(1)
+    expect(getSizeLimit('minSize', { media: '(min-width: 1px)' }, options)).toBe(50)
+    expect(getSizeLimit('minSize', { layer: 'base', media: 'print' }, options)).toBe(1)
+    expect(getSizeLimit('minSize', { layer: 'base' }, options)).toBe(500)
+    expect(getSizeLimit('maxSize', { media: 'print' }, options)).toBe(1000)
+    expect(getSizeLimit('maxSize', { layer: 'base' }, options)).toBe(Number.POSITIVE_INFINITY)
+    expect(getSizeLimit('minSize', {}, resolveSplitOptions({ minSize: () => undefined }))).toBe(100)
+  })
+
+  it('applies media and layer minSize separately', () => {
+    const css = `@layer base{${rule('.b', 3)}}@media print{${rule('.p', 3)}}`
+    const r = split(css, { layers: { minSize: 1000 }, media: { minSize: 0 } })
+    expect(r.parts.map(p => p.key)).toEqual(['|print'])
+    expect(r.css).toContain('@layer base')
+  })
+
+  describe('media.mergeSmall', () => {
+    const css = [
+      '.a{color:red}',
+      `@media (min-width:640px){${rule('.a', 2)}}`,
+      `@media (min-width:768px){${rule('.a', 2)}}`,
+      `@media (min-width:1024px){${rule('.a', 40)}}`,
+      `@media print{${rule('.a', 2)}}`,
+    ].join('')
+
+    it('merges small media parts into one part loaded on any of their queries', () => {
+      const r = split(css, { minSize: 100, media: { mergeSmall: true, overrides: [] } })
+      expect(r.css).toBe('.a{color:red}')
+      expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px), (min-width: 768px), print', '(min-width: 1024px)'])
+      expect(r.parts[0]!.css).toBe(`@media (min-width:640px){${rule('.a', 2)}}@media (min-width:768px){${rule('.a', 2)}}@media print{${rule('.a', 2)}}`)
+      expect(r.parts[0]!.strategy).toBe('js')
+    })
+
+    it('does not merge parts of different load strategies', () => {
+      const r = split(css, { minSize: 80, media: { mergeSmall: true } })
+      // `print` is loaded by `link`, alone it is too small and stays.
+      expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px), (min-width: 768px)', '(min-width: 1024px)'])
+      expect(r.css).toContain('@media print')
+    })
+
+    it('keeps the parts in the source when the merged part is still too small', () => {
+      const r = split(css, { minSize: 1000, media: { mergeSmall: true, overrides: [] } })
+      expect(r.parts).toHaveLength(0)
+      expect(r.css).toBe(css)
+    })
+
+    it('passes merged parts to the minSize function', () => {
+      const seen: string[] = []
+      split(css, { minSize: (part) => {
+        if (part.merged)
+          seen.push(part.media!)
+        return 100
+      }, media: { mergeSmall: true, overrides: [] } })
+      expect(seen).toEqual(['(min-width: 640px), (min-width: 768px), print'])
+    })
+
+    it('merges per layer group', () => {
+      const layered = `@layer u{@media (min-width:1px){${rule('.a', 2)}}@media (min-width:2px){${rule('.a', 2)}}}@media (min-width:3px){${rule('.a', 2)}}@media (min-width:4px){${rule('.a', 2)}}`
+      const r = split(layered, { minSize: 70, layers: true, media: { mergeSmall: true } })
+      expect(r.parts.map(p => [p.layer, p.media])).toEqual([
+        ['u', '(min-width: 1px), (min-width: 2px)'],
+        [undefined, '(min-width: 3px), (min-width: 4px)'],
+      ])
+    })
+
+    it('orders the merged part with the other parts', () => {
+      // `md` (big) overrides `sm` (small, merged), so the merged part is loaded first.
+      const r = split(`@media (min-width:640px){.a{padding:1px}}@media print{.b{padding:1px}}@media (min-width:768px){.a{padding:2px}${rule('.c', 20)}}`, { minSize: 60, media: { mergeSmall: true, overrides: [] } })
+      expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px), print', '(min-width: 768px)'])
+    })
+  })
+
+  describe('maxSize', () => {
+    it('splits a big part into chunks of about the same size, in order', () => {
+      const rules = Array.from({ length: 10 }, (_, i) => rule(`.a${i}`, 5)).join('')
+      const css = `.x{color:red}@media (min-width:1000px){${rules}}`
+      const r = split(css, { maxSize: 250 })
+      expect(r.css).toBe('.x{color:red}')
+      expect(r.parts.length).toBeGreaterThan(1)
+      r.parts.forEach((part, index) => {
+        expect(part.key).toBe('|(min-width: 1000px)')
+        expect(part.media).toBe('(min-width: 1000px)')
+        expect(part.chunk).toEqual([index + 1, r.parts.length])
+        expect(part.css.startsWith('@media (min-width:1000px){')).toBe(true)
+        expect(part.css.length).toBeLessThanOrEqual(250)
+      })
+      // Every rule exactly once, in the source order.
+      const joined = r.parts.map(p => p.css).join('')
+      expect(joined.match(/\.a\d/g)).toEqual(Array.from({ length: 10 }, (_, i) => `.a${i}`))
+    })
+
+    it('never splits a single rule', () => {
+      const r = split(`@media print{${rule('.a', 50)}}`, { maxSize: 10 })
+      expect(r.parts).toHaveLength(1)
+      expect(r.parts[0]!.chunk).toBeUndefined()
+    })
+
+    it('keeps the wrappers of every chunk', () => {
+      const rules = Array.from({ length: 6 }, (_, i) => rule(`.a${i}`, 5)).join('')
+      const r = split(`@layer base{@supports (display:grid){${rules}}}`, { layers: { maxSize: 200 } })
+      expect(r.parts.length).toBeGreaterThan(1)
+      for (const part of r.parts)
+        expect(part.css).toMatch(/^@layer base\{@supports \(display:grid\)\{/)
+      expect(r.css).toBe('@layer base;')
+    })
+
+    it('uses the gzip size with sizeUnit: gzip', () => {
+      // Poorly compressible content: pseudo-random values.
+      let seed = 1
+      const random = () => (seed = seed * 48271 % 2147483647).toString(36)
+      const rules = Array.from({ length: 60 }, (_, i) => `.item-${i}{--offset-x:${random()};--offset-y:${random()}}`).join('')
+      const css = `@media print{${rules}}`
+      expect(measureSize(css, 'gzip')).toBeGreaterThan(600)
+      const r = split(css, { maxSize: 300, sizeUnit: 'gzip' })
+      expect(r.parts.length).toBeGreaterThan(1)
+      // Fewer chunks than with the same limit in bytes.
+      expect(r.parts.length).toBeLessThan(split(css, { maxSize: 300 }).parts.length)
+      for (const part of r.parts)
+        expect(measureSize(part.css, 'gzip')).toBeLessThanOrEqual(300)
+    })
   })
 })

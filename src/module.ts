@@ -15,6 +15,9 @@ export type {
   MediaMatcher,
   MediaSplitOptions,
   MediaStrategy,
+  PartInfo,
+  SizeLimit,
+  SizeUnit,
   SplitManifest,
 } from './core/types'
 

@@ -1,5 +1,6 @@
 import { formatConflict } from './cascade'
 import { getPartFileName } from './naming'
+import { byteLength } from './size'
 import { splitCss } from './split'
 import type { ManifestPart, SplitManifest, SplitOptions } from './types'
 
@@ -7,7 +8,8 @@ export interface ProcessedFileReport {
   file: string
   originalSize: number
   transformedSize: number
-  parts: Array<{ file: string, size: number, layer?: string, media?: string, strategy: string }>
+  /** Sizes are UTF-8 bytes. */
+  parts: Array<{ file: string, size: number, layer?: string, media?: string, strategy: string, chunk?: [number, number] }>
   warnings: string[]
   /** Cascade conflicts, formatted. */
   conflicts: string[]
@@ -50,15 +52,15 @@ export function processCssAssets(assets: Record<string, string>, options: Proces
 
     if (split.parts.length === 0) {
       if (split.warnings.length > 0)
-        result.report.push({ file: fileName, originalSize: source.length, transformedSize: source.length, parts: [], warnings: split.warnings, conflicts: [] })
+        result.report.push({ file: fileName, originalSize: byteLength(source), transformedSize: byteLength(source), parts: [], warnings: split.warnings, conflicts: [] })
       continue
     }
 
     const entries: ManifestPart[] = []
     const fileReport: ProcessedFileReport = {
       file: fileName,
-      originalSize: source.length,
-      transformedSize: split.css.length,
+      originalSize: byteLength(source),
+      transformedSize: byteLength(split.css),
       parts: [],
       warnings: split.warnings,
       conflicts: split.conflicts.map(formatConflict),
@@ -77,10 +79,11 @@ export function processCssAssets(assets: Record<string, string>, options: Proces
 
       fileReport.parts.push({
         file: partFileName,
-        size: part.css.length,
+        size: byteLength(part.css),
         strategy: part.strategy,
         ...(part.media ? { media: part.media } : {}),
         ...(part.layer ? { layer: part.layer } : {}),
+        ...(part.chunk ? { chunk: part.chunk } : {}),
       })
     }
 

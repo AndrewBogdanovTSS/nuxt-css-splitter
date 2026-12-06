@@ -55,8 +55,12 @@ With the defaults, media queries are split and loaded with `matchMedia` (`print`
 export default defineNuxtConfig({
   modules: ['nuxt-css-splitter'],
   cssSplitter: {
-    // Parts smaller than this (bytes) stay in the source file.
+    // Parts smaller than this stay in the source file (see "Size limits").
     minSize: 100,
+    // Parts bigger than this are split into several files. Off by default.
+    maxSize: Infinity,
+    // 'bytes' (UTF-8 bytes of the part file) | 'gzip'
+    sizeUnit: 'bytes',
 
     media: {
       enabled: true,
@@ -67,6 +71,11 @@ export default defineNuxtConfig({
       // strings (substring), RegExps or functions, matched against the normalized query
       include: [],
       exclude: [/prefers-color-scheme/],
+      // override minSize / maxSize for media parts
+      minSize: undefined,
+      maxSize: undefined,
+      // merge media parts smaller than minSize instead of keeping them in the source
+      mergeSmall: false,
     },
 
     layers: {
@@ -78,6 +87,9 @@ export default defineNuxtConfig({
       strategies: { animations: 'idle' },
       // also split media queries inside extracted layers into `layer × media` files
       combineWithMedia: true,
+      // override minSize / maxSize for layer parts (layer × media parts included)
+      minSize: undefined,
+      maxSize: undefined,
     },
 
     // 'warn' | 'error' | false
@@ -101,6 +113,51 @@ export default defineNuxtConfig({
 | `blocking` | A regular `<link rel="stylesheet">` rendered right after the source. | Layers: you only want caching and deduplication. |
 | `async` | Inserted by the loader right away, does not block rendering. | Non-critical layers (may cause a flash of unstyled content). |
 | `idle` | Inserted by the loader in `requestIdleCallback`. | Animations, widgets below the fold. |
+
+## Size limits
+
+Sizes are measured on the file a part would become (wrappers such as `@media`, `@layer`, `@supports` included), in UTF-8 bytes, or in gzip bytes with `sizeUnit: 'gzip'`. They are measured after Vite has minified the CSS.
+
+### `minSize`
+
+A part smaller than `minSize` stays in its source file: an extra request for a few rules costs more than it saves.
+
+```ts
+cssSplitter: {
+  minSize: 1024,
+  media: { minSize: 2048 }, // media parts
+  layers: { minSize: 0 }, // layer parts and layer × media parts
+}
+```
+
+`minSize` (and `maxSize`) can also be a function of the part. When it returns `undefined`, the `media` / `layers` value is used, then the default:
+
+```ts
+cssSplitter: {
+  minSize: part => part.media === 'print' ? 0 : undefined,
+}
+```
+
+The part is `{ layer?: string, media?: string, merged?: boolean }`, where `layer` is the name of the layer group (file).
+
+### `media.mergeSmall`
+
+With `media.mergeSmall: true`, the media parts of a file that are smaller than `minSize` are merged into one part instead of staying in the source. Only parts of the same layer group and the same load strategy are merged:
+
+```css
+@media (min-width: 640px) { .a { … } }  /* 60 B */
+@media (min-width: 768px) { .b { … } }  /* 80 B */
+```
+
+becomes one file `entry.w-gte-640px-w-gte-768px.[hash].css`, loaded when `(min-width: 640px), (min-width: 768px)` matches. Every rule keeps its own `@media` wrapper, so `.b` still applies only from 768px on. A device between 640px and 768px downloads `.b` too, which is the price of the saved request. When the merged part is still smaller than `minSize`, the parts stay in the source.
+
+### `maxSize`
+
+A part bigger than `maxSize` is split into consecutive files of about the same size, each with the same wrappers (`@layer base { … }`, `@media … { … }`). They have the same load strategy and are inserted one after another, so the cascade does not change. A single style rule is never split, so a file can still be bigger than `maxSize`.
+
+Splitting a part does not reduce what is downloaded, and since the boundaries between files move when the content changes, it does not help caching much either. Use it when big files are a problem on their own (CDN limits, HTTP/1.1, parsing in one task).
+
+`maxSize` only applies to the parts, not to the source files: their size is decided by Vite (`build.cssCodeSplit`) and Rolldown (`build.rolldownOptions.output.codeSplitting`, CSS follows the JS chunk that imports it).
 
 ## Cascade layers
 

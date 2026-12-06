@@ -11,6 +11,7 @@ export default createConfigForNuxt({
       './playground',
       './test/fixtures/basic',
       './test/fixtures/layers',
+      './test/fixtures/sizes',
       './test/fixtures/spa',
       './test/fixtures/tailwind',
       './test/fixtures/unocss-mini',

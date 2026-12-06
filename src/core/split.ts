@@ -5,7 +5,9 @@ import { findCascadeConflicts } from './cascade'
 import { collectLayerOrder, getLayerBlockName, getLayerGroup } from './layers'
 import { orderParts } from './order'
 import { getMediaStrategy, isMediaSelected, normalizeMediaQuery } from './media'
-import type { LoadStrategy, SplitOptions, SplitPart, SplitResult } from './types'
+import { getSizeLimit } from './options'
+import { byteLength, measureSize } from './size'
+import type { LoadStrategy, PartInfo, SizeUnit, SplitOptions, SplitPart, SplitResult } from './types'
 
 const BASE_KEY = '|'
 const CONDITIONAL_AT_RULES = new Set(['media', 'supports', 'container', 'scope', 'when', 'else'])
@@ -213,18 +215,39 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
         return
       }
 
-      leaves.push({ node, ancestors: ctx.ancestors, key, size: node.toString().length })
+      leaves.push({ node, ancestors: ctx.ancestors, key, size: byteLength(node.toString()) })
     })
   }
 
   walk(root, { ancestors: [], layer: undefined, media: undefined, conditional: false })
 
-  // Decide which parts are big enough.
-  const sizes = new Map<string, number>()
-  for (const leaf of leaves)
-    sizes.set(leaf.key, (sizes.get(leaf.key) ?? 0) + leaf.size)
+  // Decide which parts are big enough, measuring the files they would be.
+  const infos = new Map<string, PartInfo & { strategy: LoadStrategy }>()
+  const leavesByKey = new Map<string, Leaf[]>()
+  for (const leaf of leaves) {
+    let list = leavesByKey.get(leaf.key)
+    if (!list) {
+      list = []
+      leavesByKey.set(leaf.key, list)
+      infos.set(leaf.key, { ...parseKey(leaf.key), strategy: getStrategy(leaf.key, options) })
+    }
+    list.push(leaf)
+  }
 
-  const extracted = new Set([...sizes].filter(([, size]) => size >= options.minSize).map(([key]) => key))
+  const builtCss = new Map<string, string>()
+  const extracted = new Set<string>()
+  const small: string[] = []
+  for (const [key, list] of leavesByKey) {
+    const css = buildPart(list).toString().trim()
+    builtCss.set(key, css)
+    if (measureSize(css, options.sizeUnit) >= getSizeLimit('minSize', publicInfo(infos.get(key)!), options))
+      extracted.add(key)
+    else
+      small.push(key)
+  }
+
+  if (options.media.mergeSmall)
+    mergeSmallParts(small)
 
   if (extracted.size === 0)
     return { css: source, parts: [], layerOrder, warnings, conflicts: [] }
@@ -234,40 +257,18 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
   const partOrder = orderParts(movedLeaves)
   const conflicts = options.cascadeCheck === false ? [] : findCascadeConflicts(root, node => movedKeys.get(node), partOrder)
 
-  // Build parts, keeping wrappers and order.
-  const partRoots = new Map<string, { root: Root, clones: Map<Container, Container> }>()
+  // Remove the moved nodes from the source.
   const touched = new Set<Container>()
   let movesLayeredContent = false
 
-  for (const leaf of leaves) {
-    if (!extracted.has(leaf.key))
-      continue
-
-    let part = partRoots.get(leaf.key)
-    if (!part) {
-      part = { root: postcss.root(), clones: new Map() }
-      partRoots.set(leaf.key, part)
-    }
-
-    let parent: Container = part.root
+  for (const leaf of movedLeaves) {
     for (const ancestor of leaf.ancestors) {
-      let clone = part.clones.get(ancestor)
-      if (!clone) {
-        clone = (ancestor as unknown as ChildNode).clone() as unknown as Container
-        clone.removeAll()
-        parent.append(clone)
-        part.clones.set(ancestor, clone)
-      }
-      parent = clone
+      touched.add(ancestor)
       if (isLayerBlock(ancestor as unknown as ChildNode))
         movesLayeredContent = true
     }
-
-    parent.append(leaf.node.clone())
     if (isLayerBlock(leaf.node) || (leaf.node.type !== 'decl' && features.get(leaf.node as Container)?.layer))
       movesLayeredContent = true
-
-    leaf.ancestors.forEach(a => touched.add(a))
     leaf.node.remove()
   }
 
@@ -290,14 +291,147 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
 
   fixStatementSemicolons([root, ...touched])
 
-  const parts: SplitPart[] = partOrder.map(key => [key, partRoots.get(key)!] as const).map(([key, { root: partRoot }]) => ({
-    key,
-    ...parseKey(key),
-    strategy: getStrategy(key, options),
-    css: partRoot.toString().trim(),
-  }))
+  const parts: SplitPart[] = []
+  for (const key of partOrder) {
+    const { strategy, ...info } = infos.get(key)!
+    const base = { key, ...(info.layer ? { layer: info.layer } : {}), ...(info.media ? { media: info.media } : {}), strategy }
+    const css = builtCss.get(key)!
+    const maxSize = getSizeLimit('maxSize', publicInfo(infos.get(key)!), options)
+    const chunks = measureSize(css, options.sizeUnit) > maxSize
+      ? chunkLeaves(leavesByKey.get(key)!, css, maxSize, options.sizeUnit)
+      : [css]
+    chunks.forEach((chunk, index) => parts.push({
+      ...base,
+      css: chunk,
+      ...(chunks.length > 1 ? { chunk: [index + 1, chunks.length] as [number, number] } : {}),
+    }))
+  }
 
   return { css: root.toString(), parts, layerOrder, warnings: [...new Set(warnings)], conflicts }
+
+  /**
+   * Merges small media parts of the same layer group and load strategy into one part,
+   * loaded when any of their queries matches.
+   */
+  function mergeSmallParts(keys: string[]) {
+    const groups = new Map<string, string[]>()
+    for (const key of keys) {
+      const info = infos.get(key)!
+      if (!info.media)
+        continue
+      const group = `${info.layer ?? ''}|${info.strategy}`
+      groups.set(group, [...(groups.get(group) ?? []), key])
+    }
+
+    for (const members of groups.values()) {
+      if (members.length < 2)
+        continue
+      const first = infos.get(members[0]!)!
+      const info: PartInfo & { strategy: LoadStrategy } = {
+        ...(first.layer ? { layer: first.layer } : {}),
+        media: members.map(key => infos.get(key)!.media!).join(', '),
+        merged: true,
+        strategy: first.strategy,
+      }
+      const memberSet = new Set(members)
+      const list = leaves.filter(leaf => memberSet.has(leaf.key))
+      const css = buildPart(list).toString().trim()
+      if (measureSize(css, options.sizeUnit) < getSizeLimit('minSize', publicInfo(info), options))
+        continue
+
+      const key = `${MERGED_KEY_PREFIX}${info.layer ?? ''}|${info.media}`
+      list.forEach((leaf) => {
+        leaf.key = key
+      })
+      infos.set(key, info)
+      leavesByKey.set(key, list)
+      builtCss.set(key, css)
+      extracted.add(key)
+    }
+  }
+}
+
+const MERGED_KEY_PREFIX = '\0merged:'
+
+function publicInfo({ strategy: _, ...info }: PartInfo & { strategy: LoadStrategy }): PartInfo {
+  return info
+}
+
+/** A part made of the given leaves, each one inside clones of its wrappers. */
+function buildPart(leaves: Leaf[]): Root {
+  const root = postcss.root()
+  const clones = new Map<Container, Container>()
+
+  for (const leaf of leaves) {
+    let parent: Container = root
+    for (const ancestor of leaf.ancestors) {
+      let clone = clones.get(ancestor)
+      if (!clone) {
+        clone = (ancestor as unknown as ChildNode).clone() as unknown as Container
+        clone.removeAll()
+        parent.append(clone)
+        clones.set(ancestor, clone)
+      }
+      parent = clone
+    }
+    parent.append(leaf.node.clone())
+  }
+
+  fixStatementSemicolons([root, ...clones.values()])
+  return root
+}
+
+/**
+ * Splits the leaves of a part bigger than `maxSize` into consecutive chunks of about the
+ * same size. A chunk that is still too big is split again, a single leaf is never split.
+ */
+function chunkLeaves(parentLeaves: Leaf[], css: string, maxSize: number, unit: SizeUnit): string[] {
+  const leaves = expandLeaves(parentLeaves)
+  if (leaves.length < 2)
+    return [css]
+
+  const raw = byteLength(css)
+  // For gzip, the limit is converted to raw bytes with the compression ratio of the whole part.
+  const ratio = unit === 'gzip' ? measureSize(css, unit) / raw : 1
+  const count = Math.max(2, Math.ceil(raw * ratio / maxSize))
+  const total = leaves.reduce((sum, leaf) => sum + leaf.size, 0)
+  const target = total / count
+
+  const groups: Leaf[][] = Array.from({ length: count }, () => [])
+  let offset = 0
+  for (const leaf of leaves) {
+    // A leaf goes to the chunk its middle falls into.
+    const index = Math.min(count - 1, Math.floor((offset + leaf.size / 2) / target))
+    groups[index]!.push(leaf)
+    offset += leaf.size
+  }
+
+  return groups
+    .filter(group => group.length > 0)
+    .flatMap((group) => {
+      const chunk = buildPart(group).toString().trim()
+      return measureSize(chunk, unit) > maxSize && group.length > 1
+        ? chunkLeaves(group, chunk, maxSize, unit)
+        : [chunk]
+    })
+}
+
+/**
+ * Replaces leaves that are grouping at-rules (`@media`, `@layer`, `@supports`, ...) by their
+ * children, recursively, so a part made of one big `@media` block can be chunked.
+ * Style rules, `@keyframes`, `@font-face` etc. are never split.
+ */
+function expandLeaves(leaves: Leaf[]): Leaf[] {
+  return leaves.flatMap((leaf) => {
+    const node = leaf.node
+    if (node.type !== 'atrule' || !node.nodes?.length)
+      return [leaf]
+    const name = node.name.toLowerCase()
+    if (name !== 'layer' && !CONDITIONAL_AT_RULES.has(name))
+      return [leaf]
+    const ancestors = [...leaf.ancestors, node as Container]
+    return expandLeaves(node.nodes.map(child => ({ node: child, ancestors, key: leaf.key, size: byteLength(child.toString()) })))
+  })
 }
 
 function prependLayerOrder(root: Root, order: string[]) {

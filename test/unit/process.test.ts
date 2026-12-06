@@ -59,4 +59,15 @@ describe('processCssAssets', () => {
     expect(Object.keys(result.manifest)).toEqual(['style.css'])
     expect(result.manifest['style.css']![0]!.file).toMatch(/^style\.print\.\w{8}\.css$/)
   })
+
+  it('lists the chunks of a part bigger than maxSize in order', () => {
+    const rules = Array.from({ length: 10 }, (_, i) => `.a${i}{margin:${i}px;padding:${i}px}`).join('')
+    const result = processCssAssets({ '_nuxt/a.A.css': `.x{color:red}@media print{${rules}}` }, { ...options, maxSize: 120 })
+    const parts = result.manifest['a.A.css']!
+    expect(parts.length).toBeGreaterThan(1)
+    expect(new Set(parts.map(p => p.file)).size).toBe(parts.length)
+    parts.forEach(part => expect(part).toMatchObject({ media: 'print', strategy: 'link' }))
+    expect(result.report[0]!.parts.map(p => p.chunk)).toEqual(parts.map((_, i) => [i + 1, parts.length]))
+    expect(parts.map(p => result.emitted[`_nuxt/${p.file}`]).join('').match(/\.a\d/g)).toHaveLength(10)
+  })
 })

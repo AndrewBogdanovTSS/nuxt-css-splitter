@@ -18,6 +18,7 @@ export function formatReport(report: ProcessedFileReport[]): string {
       file.parts.forEach((part, index) => {
         const branch = colors.gray(index === file.parts.length - 1 ? '└─' : '├─')
         const label = [part.layer && `@layer ${part.layer}`, part.media && `@media ${part.media}`].filter(Boolean).join(' × ')
+          + (part.chunk ? ` (${part.chunk[0]}/${part.chunk[1]})` : '')
         lines.push(`  ${branch} ${colors.cyan(label)} ${colors.gray(part.file)} ${colors.yellow(formatBytes(part.size))} ${colors.gray(`[${part.strategy}]`)}`)
       })
     }
