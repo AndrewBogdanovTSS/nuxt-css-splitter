@@ -74,7 +74,7 @@ export interface SplitPart {
 export interface SplitResult {
   /** Source CSS without the extracted parts. */
   css: string
-  /** Extracted parts, in order of first appearance in the source. */
+  /** Extracted parts, in the order they have to be loaded in (see `orderParts`). */
   parts: SplitPart[]
   /** Named cascade layers of the source, in order of first appearance. */
   layerOrder: string[]

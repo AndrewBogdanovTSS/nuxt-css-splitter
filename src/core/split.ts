@@ -3,6 +3,7 @@ import type { AtRule, ChildNode, Container, Root } from 'postcss'
 
 import { findCascadeConflicts } from './cascade'
 import { collectLayerOrder, getLayerBlockName, getLayerGroup } from './layers'
+import { orderParts } from './order'
 import { getMediaStrategy, isMediaSelected, normalizeMediaQuery } from './media'
 import type { LoadStrategy, SplitOptions, SplitPart, SplitResult } from './types'
 
@@ -228,15 +229,9 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
   if (extracted.size === 0)
     return { css: source, parts: [], layerOrder, warnings, conflicts: [] }
 
-  const movedKeys = new Map<ChildNode, string>()
-  const partOrder: string[] = []
-  for (const leaf of leaves) {
-    if (!extracted.has(leaf.key))
-      continue
-    movedKeys.set(leaf.node, leaf.key)
-    if (!partOrder.includes(leaf.key))
-      partOrder.push(leaf.key)
-  }
+  const movedLeaves = leaves.filter(leaf => extracted.has(leaf.key))
+  const movedKeys = new Map<ChildNode, string>(movedLeaves.map(leaf => [leaf.node, leaf.key]))
+  const partOrder = orderParts(movedLeaves)
   const conflicts = options.cascadeCheck === false ? [] : findCascadeConflicts(root, node => movedKeys.get(node), partOrder)
 
   // Build parts, keeping wrappers and order.
@@ -295,7 +290,7 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
 
   fixStatementSemicolons([root, ...touched])
 
-  const parts: SplitPart[] = [...partRoots].map(([key, { root: partRoot }]) => ({
+  const parts: SplitPart[] = partOrder.map(key => [key, partRoots.get(key)!] as const).map(([key, { root: partRoot }]) => ({
     key,
     ...parseKey(key),
     strategy: getStrategy(key, options),

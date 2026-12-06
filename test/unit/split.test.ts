@@ -247,3 +247,35 @@ describe('splitCss: cascade check', () => {
     expect(r.conflicts).toEqual([])
   })
 })
+
+describe('splitCss: order of parts', () => {
+  it('loads a part after the parts whose declarations it used to override', () => {
+    // UnoCSS (preset-wind3): a shortcut with an `md:` variant comes before the `sm:` utilities
+    const css = '@media (min-width:768px){.card{padding:2rem}}'
+      + '@media print{.print\\:bg-white{background-color:white}}'
+      + '@media (min-width:640px){.sm\\:text-3xl{font-size:1.875rem}}'
+      + '@media (min-width:768px){.md\\:bg-blue{background-color:blue}.md\\:text-lg{font-size:1.125rem}}'
+      + '@media (min-width:1536px){.\\32xl\\:bg-red{background-color:red}}'
+    const r = split(css)
+    expect(r.parts.map(p => p.media)).toEqual(['print', '(min-width: 640px)', '(min-width: 768px)', '(min-width: 1536px)'])
+  })
+
+  it('treats longhands and shorthands as one property family', () => {
+    const r = split('@media (b){.x{padding:1px}}@media (a){.y{padding-top:2px}}@media (b){.z{color:red}}')
+    expect(r.parts.map(p => p.media)).toEqual(['(b)', '(a)'])
+    const r2 = split('@media (b){.x{color:red}}@media (a){.y{padding-top:2px}}@media (b){.z{padding:1px}}')
+    expect(r2.parts.map(p => p.media)).toEqual(['(a)', '(b)'])
+  })
+
+  it('keeps the first appearance order for independent or interleaved parts', () => {
+    expect(split('@media (b){.x{color:red}}@media (a){.y{margin:0}}').parts.map(p => p.media)).toEqual(['(b)', '(a)'])
+    // components: (a) (b) (a) (b) with the same property both ways
+    const r = split('@media (a){.c1{color:red}}@media (b){.c1{color:blue}}@media (a){.c2{color:red}}@media (b){.c2{color:blue}}')
+    expect(r.parts.map(p => p.media)).toEqual(['(a)', '(b)'])
+  })
+
+  it('ignores declarations of other layers and other importance', () => {
+    const css = '@media (b){.x{color:red!important}}@media (a){.y{color:blue}}@layer l{@media (b){.z{margin:0}}}'
+    expect(split(css).parts.map(p => p.media)).toEqual(['(b)', '(a)'])
+  })
+})
