@@ -13,7 +13,8 @@ export default createConfigForNuxt({
       './test/fixtures/layers',
       './test/fixtures/spa',
       './test/fixtures/tailwind',
-      './test/fixtures/unocss',
+      './test/fixtures/unocss-wind3',
+      './test/fixtures/unocss-wind4',
     ],
   },
 })

@@ -9,7 +9,7 @@ import { getPublicDir } from './utils/context'
 
 describe('unocss: preset-wind4 with outputToCssLayers', async () => {
   await setup({
-    rootDir: fileURLToPath(new URL('../fixtures/unocss', import.meta.url)),
+    rootDir: fileURLToPath(new URL('../fixtures/unocss-wind4', import.meta.url)),
     browser: true,
   })
 

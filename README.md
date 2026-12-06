@@ -22,6 +22,10 @@ Nuxt 4 module that splits the CSS of your production build by **media queries** 
 
 Every part is inserted right after its source stylesheet, so the order between CSS files of the page is the same as before.
 
+### Order of parts
+
+All blocks with the same media query (and layer) of a file go into one part, so the parts are ordered by their declarations: a part is loaded after every part whose declarations of the same property it used to override (same cascade layer, same importance). For example, UnoCSS (`preset-wind3`) outputs a shortcut with a `md:` variant before the `sm:` utilities; the `md:` part is still loaded after the `sm:` part, so `sm:text-base md:text-lg` keeps working. Parts that do not depend on each other keep their order of first appearance.
+
 ## Setup
 
 ```bash
@@ -100,7 +104,7 @@ export default defineNuxtConfig({
 
 ## Cascade layers
 
-Tailwind CSS v4, UnoCSS (`outputToCssLayers`) and Nuxt UI put their CSS in layers:
+Tailwind CSS v4, UnoCSS (`outputToCssLayers`, tested with `preset-wind4`) and Nuxt UI put their CSS in layers:
 
 ```css
 @layer theme, base, components, utilities;
