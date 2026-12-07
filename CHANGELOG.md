@@ -1,6 +1,26 @@
 # Changelog
 
 
+## v0.1.1
+
+[compare changes](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/compare/v0.1.0...v0.1.1)
+
+### 🚀 Enhancements
+
+- **layers:** Accept an array of layer names as a shorthand for split ([e38d77b](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/commit/e38d77b))
+
+### 🏡 Chore
+
+- Add test:browser script to install Chromium for e2e tests ([3388dee](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/commit/3388dee))
+
+### 🤖 CI
+
+- **release:** Publish via npm trusted publishing ([bbc1d93](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/commit/bbc1d93))
+
+### ❤️ Contributors
+
+- AndrewBogdanovTSS <andrewbogdanov@ukr.net>
+
 ## v0.1.0
 
 
