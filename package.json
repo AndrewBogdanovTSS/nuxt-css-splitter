@@ -21,7 +21,7 @@
   "bugs": "https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/issues",
   "license": "MIT",
   "type": "module",
-  "packageManager": "pnpm@10.34.9",
+  "packageManager": "pnpm@12.26.0",
   "engines": {
     "node": ">=20.19.0"
   },
