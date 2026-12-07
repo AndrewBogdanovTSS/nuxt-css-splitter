@@ -6,6 +6,8 @@
 
 Nuxt 4 module that splits the CSS of your production build by **media queries** and **cascade layers** (`@layer`) into dedicated files, and loads them only when they are needed.
 
+[Live playground](https://andrewbogdanovtss.github.io/nuxt-css-splitter/): resize the window and watch the stylesheets load.
+
 - 📱 **Media queries**: `@media (min-width: 1024px) { … }` moves to its own file, which mobile devices never download.
 - 🧱 **Cascade layers**: stable layers (`theme`, `base`, `reset`) get their own content-hashed files, so they stay in the browser cache across deployments. Equal layers of different CSS chunks share one file.
 - 🔀 **Layer × media**: `@layer utilities { @media (min-width: 48rem) { … } }` is split by both.
