@@ -31,9 +31,15 @@ jobs:
       - run: pnpm package-check
       - name: Check that the tag matches package.json
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
-      - run: pnpm publish --access public --provenance --no-git-checks
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # Trusted publishing (OIDC): no npm token, npm >= 11.5.1 is required.
+      - name: Publish to npm
+        run: |
+          npm --version
+          if npm view "nuxt-css-splitter@${GITHUB_REF_NAME#v}" version >/dev/null 2>&1; then
+            echo "nuxt-css-splitter@${GITHUB_REF_NAME#v} is already on npm, skipping publish"
+          else
+            npm publish --access public --provenance
+          fi
       - name: Create GitHub release
         run: pnpm exec changelogen gh release "${GITHUB_REF_NAME#v}"
         env:
