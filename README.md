@@ -213,6 +213,7 @@ The build report lists such declarations (`cascadeCheck: 'warn'`), or the build 
 
 ```bash
 pnpm install
+pnpm test:browser    # download Chromium for the e2e tests; again after a playwright-core update
 pnpm dev:prepare     # stub the module, prepare the playground
 pnpm dev:build       # build the playground (the module is a no-op in dev)
 pnpm test            # unit + e2e (Playwright, Chromium)
