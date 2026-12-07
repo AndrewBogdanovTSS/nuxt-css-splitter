@@ -39,13 +39,18 @@ export interface UserSplitOptions {
   /** Unit of `minSize` / `maxSize`: UTF-8 bytes of the part file, or its gzip size. @default 'bytes' */
   sizeUnit?: SizeUnit
   media?: boolean | Partial<MediaSplitOptions>
-  layers?: boolean | Partial<LayerSplitOptions>
+  /** `true` splits every layer; `string[]` is a shorthand for `{ split: [...] }`. */
+  layers?: boolean | string[] | Partial<LayerSplitOptions>
 }
 
-/** Resolves user options: `media: false` / `layers: true` shorthands, defaults, arrays replaced (not merged). */
+/** Resolves user options: `media: false` / `layers: true` / `layers: [...]` shorthands, defaults, arrays replaced (not merged). */
 export function resolveSplitOptions(user: UserSplitOptions = {}): SplitOptions {
   const media = typeof user.media === 'boolean' ? { enabled: user.media } : (user.media ?? {})
-  const layers = typeof user.layers === 'boolean' ? { enabled: user.layers } : (user.layers ?? {})
+  const layers: Partial<LayerSplitOptions> = typeof user.layers === 'boolean'
+    ? { enabled: user.layers }
+    : Array.isArray(user.layers)
+      ? { split: user.layers }
+      : (user.layers ?? {})
 
   const mediaDefaults = getDefaultMediaOptions()
   const layerDefaults = getDefaultLayerOptions()

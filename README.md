@@ -102,7 +102,7 @@ export default defineNuxtConfig({
 })
 ```
 
-`media: false` and `layers: true` are shorthands.
+`media: false` and `layers: true` are shorthands. `layers: ['lazy', 'deferred']` is a shorthand for `layers: { split: ['lazy', 'deferred'] }`: only the listed layers are extracted.
 
 ### Load strategies
 
