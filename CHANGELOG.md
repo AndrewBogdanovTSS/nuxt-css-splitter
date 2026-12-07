@@ -59,6 +59,5 @@
 
 ### ❤️ Contributors
 
-- Claude <noreply@anthropic.com>
 - AndrewBogdanovTSS <andrewbogdanov@ukr.net>
 
