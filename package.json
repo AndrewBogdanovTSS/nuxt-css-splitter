@@ -56,6 +56,7 @@
     "test:e2e": "vitest run --project e2e",
     "test:watch": "vitest watch",
     "test:types": "vue-tsc --noEmit",
+    "test:browser": "playwright-core install chromium",
     "package-check": "publint && attw --pack . --profile esm-only",
     "release": "pnpm lint && pnpm test && pnpm prepack && changelogen --release && pnpm publish && git push --follow-tags",
     "build:loader": "node scripts/build-loader.ts"
