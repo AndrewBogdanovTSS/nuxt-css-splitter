@@ -11,6 +11,8 @@ export default defineNuxtConfig({
   },
   compatibilityDate: '2026-12-01',
   cssSplitter: {
+    // Split the CSS of the pages too, to show parts loaded on client-side navigation.
+    asyncChunks: true,
     minSize: 0,
     layers: {
       split: {

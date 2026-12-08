@@ -88,7 +88,7 @@ export interface LayerSplitOptions {
 }
 
 export interface SplitOptions {
-  /** Parts smaller than this stay in the source file. @default 100 */
+  /** Parts smaller than this stay in the source file. @default 1024 */
   minSize: SizeLimit
   /** Parts bigger than this are split into several files, loaded one after another. @default Infinity */
   maxSize: SizeLimit

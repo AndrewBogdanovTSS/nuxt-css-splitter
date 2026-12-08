@@ -6,5 +6,6 @@
     >
       Tailwind
     </div>
+    <LazyAsyncPanel />
   </main>
 </template>
