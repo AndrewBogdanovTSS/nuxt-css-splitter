@@ -229,6 +229,27 @@ Moving a rule into a file that is loaded later can change which declaration wins
 
 The build report lists such declarations (`cascadeCheck: 'warn'`), or the build fails (`cascadeCheck: 'error'`). The check compares equal selectors in the same layer, it does not compute specificity. Mobile-first CSS (base styles first, `min-width` queries after) has no such conflicts.
 
+## Service workers (PWA)
+
+A service worker that precaches every `.css` file (for example `@vite-pwa/nuxt` with `globPatterns: ['**/*.{js,css,…}']`) downloads all media parts when it installs, also the ones whose query never matches on the device. Leave the media parts out of the precache and cache them when they are requested. Their names contain the query (`entry.w-gte-1000px.[hash].css`), so with the default queries:
+
+```ts
+export default defineNuxtConfig({
+  pwa: {
+    workbox: {
+      globPatterns: ['**/*.{js,css,png,svg,ico}'],
+      globIgnores: ['**/node_modules/**/*', '**/*.w-gte-*.css', '**/*.w-lte-*.css', '**/*.print.*.css'],
+      runtimeCaching: [{
+        urlPattern: ({ request }) => request.destination === 'style',
+        handler: 'CacheFirst',
+      }],
+    },
+  },
+})
+```
+
+Adapt the patterns to the queries you split (`slugify` in `src/core/naming.ts` shows how a query becomes a file name). Layer parts (`layer.*.css`) are loaded on every page and can stay in the precache.
+
 ## Limitations
 
 - Production builds only.
