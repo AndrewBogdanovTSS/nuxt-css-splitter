@@ -188,6 +188,8 @@ const print = () => window.print()
 .hero-logo {
   width: min(192px, 50vw);
   height: auto;
+  /* Optical centering: the three joined pieces sit on the axis of the text, the loose one sticks out to the right. */
+  translate: 13% 0;
 }
 
 /* A green glow behind the logo that slowly breathes. */
