@@ -1,17 +1,23 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.svg">
-  <img src=".github/assets/logo-light.svg" alt="" width="96" height="96">
-</picture>
+<h1 align="center">nuxt-css-splitter</h1>
 
-# nuxt-css-splitter
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.svg">
+    <img src=".github/assets/logo-light.svg" width="120" alt="nuxt-css-splitter logo">
+  </picture>
+</p>
 
-[![npm version][npm-version-src]][npm-version-href]
-[![License][license-src]][license-href]
-[![Nuxt][nuxt-src]][nuxt-href]
+<p align="center">
+  <a href="https://npmjs.com/package/nuxt-css-splitter"><img src="https://img.shields.io/npm/v/nuxt-css-splitter/latest.svg?style=flat&colorA=020420&colorB=00DC82" alt="npm version"></a>
+  <a href="https://npmjs.com/package/nuxt-css-splitter"><img src="https://img.shields.io/npm/l/nuxt-css-splitter.svg?style=flat&colorA=020420&colorB=00DC82" alt="License"></a>
+  <a href="https://nuxt.com"><img src="https://img.shields.io/badge/Nuxt-020420?logo=nuxt.js" alt="Nuxt"></a>
+</p>
+
+<p align="center">
+  <a href="https://andrewbogdanovtss.github.io/nuxt-css-splitter/"><strong>Live demo</strong></a>
+</p>
 
 Nuxt 4 module that splits the CSS of your production build by **media queries** and **cascade layers** (`@layer`) into dedicated files, and loads them only when they are needed.
-
-[Live playground](https://andrewbogdanovtss.github.io/nuxt-css-splitter/): resize the window and watch the stylesheets load.
 
 - 📱 **Media queries**: `@media (min-width: 1024px) { … }` moves to its own file, which mobile devices never download.
 - 🧱 **Cascade layers**: stable layers (`theme`, `base`, `reset`) get their own content-hashed files, so they stay in the browser cache across deployments. Equal layers of different CSS chunks share one file.
@@ -302,11 +308,3 @@ The idea of extracting media queries into files loaded on demand comes from [css
 ## License
 
 [MIT](./LICENSE)
-
-<!-- Badges -->
-[npm-version-src]: https://img.shields.io/npm/v/nuxt-css-splitter/latest.svg?style=flat&colorA=020420&colorB=00DC82
-[npm-version-href]: https://npmjs.com/package/nuxt-css-splitter
-[license-src]: https://img.shields.io/npm/l/nuxt-css-splitter.svg?style=flat&colorA=020420&colorB=00DC82
-[license-href]: https://npmjs.com/package/nuxt-css-splitter
-[nuxt-src]: https://img.shields.io/badge/Nuxt-020420?logo=nuxt.js
-[nuxt-href]: https://nuxt.com
