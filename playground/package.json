@@ -13,5 +13,8 @@
     "nuxt": "^4.7.1",
     "nuxt-css-splitter": "workspace:*",
     "unocss": "^66.13.1"
+  },
+  "devDependencies": {
+    "@nuxt/devtools": "^4.3.0"
   }
 }
