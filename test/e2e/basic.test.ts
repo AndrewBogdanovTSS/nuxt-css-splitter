@@ -24,6 +24,20 @@ describe('basic: media queries', async () => {
     }
   })
 
+  it('stores the report of the build for Nuxt DevTools, outside of the published output', async () => {
+    const report = JSON.parse(await readFile(join(rootDir, 'node_modules/.cache/nuxt-css-splitter/report.json'), 'utf8'))
+    expect(report.kind).toBe('build')
+    expect(Date.now() - Date.parse(report.date)).toBeLessThan(10 * 60_000)
+    const entry = report.files.find((file: { file: string }) => /^_nuxt\/entry\.[\w-]+\.css$/.test(file.file))
+    expect(entry.parts.length).toBeGreaterThan(0)
+    // Exact sizes of the files written to the output.
+    for (const part of entry.parts)
+      expect(part.size).toBe((await readFile(join(getPublicDir(), part.file))).length)
+
+    const files = await readdir(getPublicDir(), { recursive: true })
+    expect(files.filter(file => file.endsWith('report.json'))).toEqual([])
+  })
+
   it('renders the loader before stylesheets and links of the link strategy (print)', async () => {
     const html = await $fetch<string>('/')
     const loader = html.indexOf('<script data-css-splitter>')

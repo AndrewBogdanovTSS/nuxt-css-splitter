@@ -65,7 +65,7 @@ export default defineNuxtConfig({
 
 With the defaults, media queries of the CSS loaded with the app are split and loaded with `matchMedia` (`print` uses a native `<link media="print">`), cascade layers are not split, and the CSS of pages and lazy components is left as it is (see [Async chunks](#async-chunks)).
 
-> The module only works in production builds (`nuxt build`, `nuxt generate`). Nothing is split in `nuxt dev`.
+> The module only works in production builds (`nuxt build`, `nuxt generate`). Nothing is split in `nuxt dev`: the [Nuxt DevTools tab](#nuxt-devtools) previews what the build would do.
 
 ## Options
 
@@ -120,6 +120,8 @@ export default defineNuxtConfig({
     disableInlineStyles: true,
     // Print what was split after the client build.
     report: true,
+    // "CSS Splitter" tab in Nuxt DevTools (dev only), and the build report it shows.
+    devtools: true,
   },
 })
 ```
@@ -248,6 +250,32 @@ Moving a rule into a file that is loaded later can change which declaration wins
 
 The build report lists such declarations (`cascadeCheck: 'warn'`), or the build fails (`cascadeCheck: 'error'`). The check compares equal selectors in the same layer, it does not compute specificity. Mobile-first CSS (base styles first, `min-width` queries after) has no such conflicts.
 
+## Nuxt DevTools
+
+In `nuxt dev`, Nuxt DevTools gets a **CSS Splitter** tab (also at `/__css-splitter/`, under `app.baseURL`). It shows two reports:
+
+- **Dev preview**: the CSS the dev server serves, split with your options by the same code as the build. The module walks the client module graph from the Nuxt entry: the CSS imported statically (global `css`, UnoCSS's `uno.css`, Tailwind's entry CSS, `<style>` of the app and its components) makes `entry.css`, the CSS of each module loaded with `import()` (pages, layouts, lazy components) makes an async file, split only with `asyncChunks: true`. Each file is minified like the build does (Lightning CSS, or esbuild with `vite.build.cssMinify: 'esbuild'`) before it is measured. It refreshes when a file changes.
+- **Last production build**: the report of the last `nuxt build` / `nuxt generate`, with exact sizes. The build stores it in `node_modules/.cache/nuxt-css-splitter/report.json`, not in `.output`.
+
+For every CSS file it lists:
+
+- the parts: media query and / or layer, load strategy, file name, size and gzip size;
+- the parts kept in the file because they are smaller than `minSize`, with both sizes;
+- the cascade layers and the file (group) each one is extracted to;
+- warnings, such as a layer order that can not be declared at the top of the file, and [cascade conflicts](#cascade-check).
+
+A viewport slider (with `print` and `prefers-color-scheme: dark` toggles) shows which parts a screen of that width loads and how many kB it downloads, with and without the split. Media queries are evaluated by the module, not by the browser: a part whose query uses a feature it does not know is marked as such.
+
+**Dev numbers are estimates.** Dev CSS is not chunked like production CSS: Rollup can group or name async chunks differently, and CSS shared by several pages counts for the first one only. UnoCSS and Tailwind generate CSS for the classes of the modules transformed so far, which the preview transforms, so the CSS is usually close to the build's but not identical. `minSize` / `maxSize` decisions near the limit can differ. Build the app for exact numbers.
+
+The tab needs Nuxt DevTools (`devtools: { enabled: true }`); the route works without it. Turn both off, and stop writing the build report, with:
+
+```ts
+export default defineNuxtConfig({
+  cssSplitter: { devtools: false },
+})
+```
+
 ## Service workers (PWA)
 
 A service worker that precaches every `.css` file (for example `@vite-pwa/nuxt` with `globPatterns: ['**/*.{js,css,…}']`) downloads all media parts when it installs, also the ones whose query never matches on the device. Leave the media parts out of the precache and cache them when they are requested. Their names contain the query (`entry.w-gte-1000px.[hash].css`), so with the default queries:
@@ -271,7 +299,7 @@ Adapt the patterns to the queries you split (`slugify` in `src/core/naming.ts` s
 
 ## Limitations
 
-- Production builds only.
+- Production builds only (in dev, the [DevTools tab](#nuxt-devtools) shows a preview).
 - Inlined `<style>` tags are not split; `disableInlineStyles` (default) makes Nuxt link page CSS instead.
 - Nuxt Islands (`<NuxtIsland>`) responses are not handled yet.
 - Media queries inside anonymous layers are not split.
@@ -284,7 +312,8 @@ Adapt the patterns to the queries you split (`slugify` in `src/core/naming.ts` s
 pnpm install
 pnpm test:browser    # download Chromium for the e2e tests; again after a playwright-core update
 pnpm dev:prepare     # stub the module, prepare the playground
-pnpm dev:build       # build the playground (the module is a no-op in dev)
+pnpm dev             # run the playground: the DevTools tab previews the split
+pnpm dev:build       # build the playground (nothing is split in dev)
 pnpm test            # unit + e2e (Playwright, Chromium)
 pnpm lint
 pnpm build:loader    # after changing src/client/loader.ts
