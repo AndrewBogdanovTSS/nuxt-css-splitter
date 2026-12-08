@@ -10,31 +10,7 @@
     stroke-linejoin="round"
     aria-hidden="true"
   >
-    <template v-if="name === 'logo'">
-      <rect
-        x="3"
-        y="3"
-        width="8"
-        height="18"
-        rx="2"
-      />
-      <rect
-        x="13"
-        y="3"
-        width="8"
-        height="8"
-        rx="2"
-      />
-      <rect
-        x="13"
-        y="13"
-        width="8"
-        height="8"
-        rx="2"
-        stroke-dasharray="3 2"
-      />
-    </template>
-    <template v-else-if="name === 'sun'">
+    <template v-if="name === 'sun'">
       <circle
         cx="12"
         cy="12"
@@ -77,7 +53,7 @@
 
 <script setup lang="ts">
 withDefaults(defineProps<{
-  name: 'logo' | 'sun' | 'moon' | 'copy' | 'check' | 'arrow' | 'back' | 'print'
+  name: 'sun' | 'moon' | 'copy' | 'check' | 'arrow' | 'back' | 'print'
   size?: number | string
 }>(), { size: '1em' })
 </script>

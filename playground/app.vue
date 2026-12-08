@@ -1,9 +1,13 @@
 <script setup lang="ts">
 const THEME_KEY = 'nuxt-css-splitter-theme'
 
+const { baseURL } = useRuntimeConfig().app
+
 useHead({
   title: 'nuxt-css-splitter playground',
   link: [
+    { rel: 'icon', type: 'image/svg+xml', href: `${baseURL}favicon.svg` },
+    { rel: 'apple-touch-icon', href: `${baseURL}apple-touch-icon.png` },
     { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
     { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
     { rel: 'stylesheet', href: 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Outfit:wght@500&display=swap' },
@@ -39,11 +43,7 @@ onMounted(() => {
         to="/"
         class="inline-flex items-center gap-2 text-lg text-strong font-medium font-heading hover:no-underline"
       >
-        <AppIcon
-          name="logo"
-          :size="24"
-          class="text-primary"
-        />
+        <AppLogo :size="28" />
         nuxt-css-splitter
       </NuxtLink>
       <nav class="ml-auto flex gap-3 text-sm font-medium md:gap-5">

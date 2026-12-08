@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.svg">
+  <img src=".github/assets/logo-light.svg" alt="" width="96" height="96">
+</picture>
+
 # nuxt-css-splitter
 
 [![npm version][npm-version-src]][npm-version-href]

@@ -16,6 +16,11 @@ const print = () => window.print()
 <template>
   <div>
     <section class="flex flex-col items-center gap-5 py-10 text-center">
+      <AppLogo
+        variant="logo"
+        :size="128"
+        class="text-strong"
+      />
       <span class="rounded-full border border-line px-3 py-0.5 text-[13px] text-dim font-medium">Nuxt 4 · Media queries · Cascade layers</span>
       <h1 class="max-w-[760px] text-[clamp(36px,6vw,60px)] leading-[1.1] tracking-[-0.02em]">
         Ship only the CSS<br><span class="text-primary">the screen needs</span>
