@@ -3,7 +3,7 @@ import type { AtRule, ChildNode, Container, Root } from 'postcss'
 
 import { findCascadeConflicts } from './cascade'
 import { collectLayerOrder, getLayerBlockName, getLayerGroup } from './layers'
-import { orderParts, partDependencies } from './order'
+import { orderParts, partDependencies, splitCycles } from './order'
 import { getMediaStrategy, isMediaSelected, normalizeMediaQuery } from './media'
 import { getSizeLimit } from './options'
 import { byteLength, measureSize } from './size'
@@ -255,6 +255,21 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
     return { css: source, parts: [], layerOrder, warnings, conflicts: [] }
 
   const movedLeaves = leaves.filter(leaf => extracted.has(leaf.key))
+  const segments = splitCycles(movedLeaves)
+  if (segments.size > 0) {
+    // Parts cut into segments: rebuild every segment, the first one keeps the key of the part.
+    const cut = new Set(segments.values())
+    const regrouped = new Map<string, Leaf[]>()
+    for (const leaf of movedLeaves) {
+      if (cut.has(segments.get(leaf.key) ?? leaf.key))
+        regrouped.set(leaf.key, [...(regrouped.get(leaf.key) ?? []), leaf])
+    }
+    for (const [key, list] of regrouped) {
+      infos.set(key, infos.get(segments.get(key) ?? key)!)
+      leavesByKey.set(key, list)
+      builtCss.set(key, buildPart(list).toString().trim())
+    }
+  }
   const movedKeys = new Map<ChildNode, string>(movedLeaves.map(leaf => [leaf.node, leaf.key]))
   const partOrder = orderParts(movedLeaves)
   const conflicts = options.cascadeCheck === false ? [] : findCascadeConflicts(root, node => movedKeys.get(node), partOrder)

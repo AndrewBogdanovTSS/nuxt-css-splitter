@@ -28,6 +28,16 @@ Every part is inserted right after its source stylesheet, so the order between C
 
 All blocks with the same media query (and layer) of a file go into one part, so the parts are ordered by their declarations: a part is loaded after every part whose declarations of the same property it used to override (same cascade layer, same importance). For example, UnoCSS (`preset-wind3`) outputs a shortcut with a `md:` variant before the `sm:` utilities; the `md:` part is still loaded after the `sm:` part, so `sm:text-base md:text-lg` keeps working. Parts that do not depend on each other keep their order of first appearance.
 
+When two parts interleave both ways, one of them is cut into segments, each one a file with the same media query (and layer):
+
+```css
+@media (min-width: 640px) { .x { color: blue } }
+@media (min-width: 768px) { .y { color: red } }
+@media (min-width: 640px) { .z { color: green } }
+```
+
+becomes three files loaded in this order: `640px` (`.x`), `768px` (`.y`), `640px` (`.z`), so an element with `x y z` stays green.
+
 ## Setup
 
 ```bash

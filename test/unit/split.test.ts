@@ -1,5 +1,7 @@
+import postcss from 'postcss'
 import { describe, expect, it } from 'vitest'
 
+import { findCascadeConflicts } from '../../src/core/cascade'
 import { getSizeLimit, resolveSplitOptions } from '../../src/core/options'
 import type { UserSplitOptions } from '../../src/core/options'
 import { measureSize } from '../../src/core/size'
@@ -245,9 +247,11 @@ describe('splitCss: cascade check', () => {
   })
 
   it('reports parts loaded in another order than they appeared in', () => {
-    const r = split('@media (a){.a{color:blue}}@media (b){.a{color:red}}@media (a){.a{color:green}}')
-    // part (a) is loaded before part (b), so the last (a) rule loses against (b)
-    expect(r.conflicts.map(c => [c.movedTo, c.overriddenBy])).toEqual([['@media (b)', '@media (a)']])
+    // A cycle that is left when segments are not split (only possible through the checker itself).
+    const root = postcss.parse('@media (a){.a{color:blue}}@media (b){.a{color:red}}')
+    const keys = new Map(root.nodes.map((node, i) => [node, i === 0 ? '|(a)' : '|(b)']))
+    expect(findCascadeConflicts(root, node => keys.get(node), ['|(b)', '|(a)']).map(c => [c.movedTo, c.overriddenBy]))
+      .toEqual([['@media (a)', '@media (b)']])
   })
 
   it('can be turned off', () => {
@@ -277,9 +281,32 @@ describe('splitCss: order of parts', () => {
 
   it('keeps the first appearance order for independent or interleaved parts', () => {
     expect(split('@media (b){.x{color:red}}@media (a){.y{margin:0}}').parts.map(p => p.media)).toEqual(['(b)', '(a)'])
-    // components: (a) (b) (a) (b) with the same property both ways
-    const r = split('@media (a){.c1{color:red}}@media (b){.c1{color:blue}}@media (a){.c2{color:red}}@media (b){.c2{color:blue}}')
-    expect(r.parts.map(p => p.media)).toEqual(['(a)', '(b)'])
+  })
+
+  describe('interleaved parts', () => {
+    it('splits parts that interleave both ways into segments', () => {
+      // An element with `x y z` is green: `(min-width: 640px)` is loaded before and after `(min-width: 768px)`.
+      const r = split('@media (min-width:640px){.x{color:blue}}@media (min-width:768px){.y{color:red}}@media (min-width:640px){.z{color:green}}')
+      expect(r.css).toBe('')
+      expect(r.parts.map(p => [p.key, p.css])).toEqual([
+        ['|(min-width: 640px)', '@media (min-width:640px){.x{color:blue}}'],
+        ['|(min-width: 768px)', '@media (min-width:768px){.y{color:red}}'],
+        ['|(min-width: 640px)#2', '@media (min-width:640px){.z{color:green}}'],
+      ])
+      expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px)', '(min-width: 768px)', '(min-width: 640px)'])
+      expect(r.conflicts).toEqual([])
+    })
+
+    it('keeps the runs that do not need a segment together', () => {
+      const r = split('@media (a){.x{color:red}}@media (b){.y{color:blue}}@media (a){.z{color:green}}@media (c){.m{margin:0}}@media (a){.w{gap:0}}')
+      expect(r.parts.map(p => p.key)).toEqual(['|(a)', '|(b)', '|(a)#2', '|(c)'])
+      expect(r.parts[2]!.css).toBe('@media (a){.z{color:green}}@media (a){.w{gap:0}}')
+    })
+
+    it('splits every part of a cycle', () => {
+      const r = split('@media (a){.c1{color:red}}@media (b){.c1{color:blue}}@media (a){.c2{color:red}}@media (b){.c2{color:blue}}')
+      expect(r.parts.map(p => p.key)).toEqual(['|(a)', '|(b)', '|(a)#2', '|(b)#2'])
+    })
   })
 
   it('ignores declarations of other layers and other importance', () => {
