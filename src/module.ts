@@ -4,8 +4,12 @@ import { formatReport } from './build/report'
 import { cssSplitterVitePlugin } from './build/vite-plugin'
 import { resolveSplitOptions } from './core/options'
 import type { UserSplitOptions } from './core/options'
-import type { SplitManifest } from './core/types'
+import type { ProcessResult } from './core/process'
+import type { SplitManifest, SplitOptions } from './core/types'
 import { getLoaderCode } from './build/loader-code'
+import { createDevtoolsReport } from './devtools/report'
+import { setupDevtools } from './devtools/setup'
+import { getReportPath, writeBuildReport } from './devtools/storage'
 
 export type {
   LayerSplitOptions,
@@ -62,9 +66,41 @@ export interface ModuleOptions extends UserSplitOptions {
    * @default true
    */
   awaitParts?: boolean
+  /**
+   * Add a "CSS Splitter" tab to Nuxt DevTools in development (also served at `/__css-splitter/`).
+   * It previews the split of the dev CSS with these options (sizes are estimates), and shows the
+   * report of the last production build, which `nuxt build` stores in
+   * `node_modules/.cache/nuxt-css-splitter/report.json`.
+   * `false`: no tab, no route, no stored report.
+   * @default true
+   */
+  devtools?: boolean
 }
 
 const VIRTUAL_ID = '#nuxt-css-splitter'
+
+/** Stores the report of the build for the DevTools tab (see `devtools`). Never fails the build. */
+function storeBuildReport(
+  rootDir: string,
+  result: ProcessResult,
+  context: { splitOptions: SplitOptions, asyncChunks: boolean, css: Record<string, string>, skipped: string[], async: Set<string>, logger: { warn: (message: string) => void } },
+) {
+  try {
+    const skipped = new Set(context.skipped)
+    const pick = (keep: (file: string) => boolean) => Object.fromEntries(Object.entries(context.css).filter(([file]) => keep(file)))
+    writeBuildReport(getReportPath(rootDir), createDevtoolsReport(result, {
+      kind: 'build',
+      options: context.splitOptions,
+      asyncChunks: context.asyncChunks,
+      sources: pick(file => !skipped.has(file)),
+      skipped: pick(file => skipped.has(file)),
+      async: context.async,
+    }))
+  }
+  catch (error) {
+    context.logger.warn(`Could not store the report for Nuxt DevTools: ${(error as Error).message}`)
+  }
+}
 
 export default defineNuxtModule<ModuleOptions>({
   meta: {
@@ -81,6 +117,7 @@ export default defineNuxtModule<ModuleOptions>({
     cascadeCheck: 'warn',
     asyncChunks: false,
     awaitParts: true,
+    devtools: true,
   },
   setup(options, nuxt) {
     const resolver = createResolver(import.meta.url)
@@ -95,14 +132,21 @@ export default defineNuxtModule<ModuleOptions>({
 `,
     }, { nitro: true, nuxt: true })
 
-    if (!options.enabled || nuxt.options.dev || nuxt.options._prepare)
+    if (!options.enabled || nuxt.options._prepare)
       return
-
-    if (options.disableInlineStyles)
-      nuxt.options.features.inlineStyles = false
 
     const splitOptions = { ...resolveSplitOptions(options), cascadeCheck: options.cascadeCheck !== false }
     const assetsDir = nuxt.options.app.buildAssetsDir.replace(/^\/+|\/+$/g, '')
+
+    if (nuxt.options.dev) {
+      // Nothing is split in dev: only the DevTools tab.
+      if (options.devtools !== false)
+        setupDevtools(nuxt, { splitOptions, asyncChunks: !!options.asyncChunks, assetsDir })
+      return
+    }
+
+    if (options.disableInlineStyles)
+      nuxt.options.features.inlineStyles = false
 
     let manifest: SplitManifest = {}
 
@@ -110,10 +154,13 @@ export default defineNuxtModule<ModuleOptions>({
       ...splitOptions,
       assetsDir,
       asyncChunks: !!options.asyncChunks,
-      onResult(result, skipped) {
+      onResult(result, skipped, css, asyncCss) {
         manifest = result.manifest
-        if (options.report && result.report.length > 0)
-          logger.info(`CSS split:\n${formatReport(result.report)}`)
+        if (options.devtools !== false)
+          storeBuildReport(nuxt.options.rootDir, result, { splitOptions, asyncChunks: !!options.asyncChunks, css, skipped, async: asyncCss, logger })
+        const formatted = options.report ? formatReport(result.report) : ''
+        if (formatted)
+          logger.info(`CSS split:\n${formatted}`)
         if (options.report && skipped.length > 0)
           logger.info(`CSS of ${skipped.length} async chunk(s) (pages, layouts, lazy components) is not split, set \`cssSplitter.asyncChunks: true\` to split it.`)
 

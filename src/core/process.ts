@@ -1,8 +1,9 @@
 import { formatConflict } from './cascade'
+import { getLayerGroup } from './layers'
 import { getPartFileName } from './naming'
 import { byteLength } from './size'
 import { splitCss } from './split'
-import type { ManifestPart, SplitManifest, SplitOptions } from './types'
+import type { KeptPart, ManifestPart, SplitManifest, SplitOptions } from './types'
 
 export interface ProcessedFileReport {
   file: string
@@ -13,6 +14,10 @@ export interface ProcessedFileReport {
   warnings: string[]
   /** Cascade conflicts, formatted. */
   conflicts: string[]
+  /** Parts left in the source because they are smaller than `minSize` (sizes in `sizeUnit`). */
+  kept: KeptPart[]
+  /** Named cascade layers of the source in order, with the group (file) they are extracted to. */
+  layers: Array<{ name: string, group?: string }>
 }
 
 export interface ProcessResult {
@@ -49,10 +54,14 @@ export function processCssAssets(assets: Record<string, string>, options: Proces
   for (const fileName of Object.keys(assets).sort()) {
     const source = assets[fileName]!
     const split = splitCss(source, options)
+    const layers = split.layerOrder.map((name) => {
+      const group = getLayerGroup(name, options.layers)
+      return group === undefined ? { name } : { name, group }
+    })
 
     if (split.parts.length === 0) {
-      if (split.warnings.length > 0)
-        result.report.push({ file: fileName, originalSize: byteLength(source), transformedSize: byteLength(source), parts: [], warnings: split.warnings, conflicts: [] })
+      if (split.warnings.length > 0 || split.kept.length > 0)
+        result.report.push({ file: fileName, originalSize: byteLength(source), transformedSize: byteLength(source), parts: [], warnings: split.warnings, conflicts: [], kept: split.kept, layers })
       continue
     }
 
@@ -64,6 +73,8 @@ export function processCssAssets(assets: Record<string, string>, options: Proces
       parts: [],
       warnings: split.warnings,
       conflicts: split.conflicts.map(formatConflict),
+      kept: split.kept,
+      layers,
     }
 
     for (const part of split.parts) {

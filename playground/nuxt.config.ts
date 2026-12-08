@@ -1,6 +1,6 @@
 export default defineNuxtConfig({
   modules: ['nuxt-css-splitter'],
-  devtools: { enabled: false },
+  devtools: { enabled: true },
   app: {
     // Set by the GitHub Pages workflow, which serves the playground under /<repo>/.
     baseURL: process.env.PLAYGROUND_BASE_URL || '/',

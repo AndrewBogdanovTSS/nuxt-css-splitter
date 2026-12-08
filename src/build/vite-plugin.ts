@@ -8,8 +8,12 @@ import type { BundleAssetInfo, BundleChunkInfo } from './chunks'
 export interface CssSplitterVitePluginOptions extends ProcessOptions {
   /** Split the CSS of chunks loaded on demand too (pages, layouts, lazy components). */
   asyncChunks: boolean
-  /** `skipped`: async CSS files left as they are (`asyncChunks: false`). */
-  onResult: (result: ProcessResult, skipped: string[]) => void
+  /**
+   * `skipped`: async CSS files left as they are (`asyncChunks: false`).
+   * `css`: every CSS file of the bundle before the split, skipped ones included.
+   * `async`: CSS files only loaded on demand, split or skipped.
+   */
+  onResult: (result: ProcessResult, skipped: string[], css: Record<string, string>, async: Set<string>) => void
 }
 
 /**
@@ -25,17 +29,19 @@ export function cssSplitterVitePlugin(options: CssSplitterVitePluginOptions): Pl
       order: 'post',
       handler(_outputOptions, bundle) {
         const assets: Record<string, string> = {}
-        const asyncCss = options.asyncChunks ? new Set<string>() : getAsyncCss(bundle as Record<string, BundleChunkInfo | BundleAssetInfo>)
+        const css: Record<string, string> = {}
+        const asyncCss = getAsyncCss(bundle as Record<string, BundleChunkInfo | BundleAssetInfo>)
         const skipped: string[] = []
 
         for (const [fileName, output] of Object.entries(bundle)) {
           if (output.type !== 'asset' || !fileName.endsWith('.css'))
             continue
-          if (asyncCss.has(fileName)) {
+          css[fileName] = typeof output.source === 'string' ? output.source : new TextDecoder().decode(output.source)
+          if (!options.asyncChunks && asyncCss.has(fileName)) {
             skipped.push(fileName)
             continue
           }
-          assets[fileName] = typeof output.source === 'string' ? output.source : new TextDecoder().decode(output.source)
+          assets[fileName] = css[fileName]
         }
 
         const result = processCssAssets(assets, options)
@@ -51,7 +57,7 @@ export function cssSplitterVitePlugin(options: CssSplitterVitePluginOptions): Pl
             this.emitFile({ type: 'asset', fileName, source: css })
         }
 
-        options.onResult(result, skipped.sort())
+        options.onResult(result, skipped.sort(), css, asyncCss)
       },
     },
   }
