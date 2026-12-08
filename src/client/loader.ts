@@ -1,8 +1,14 @@
 /**
  * Client manifest: source file (relative to `buildAssetsDir`) → parts as `[file, strategy, media?]`,
- * in the order they had in the source.
+ * in the order they have to be loaded in.
  */
 export type ClientManifest = Record<string, Array<[file: string, strategy: string, media?: string]>>
+
+/** `window.__cssSplitter`: set by the loader. */
+export interface CssSplitterRuntime {
+  /** Resolves when every inserted part whose media matched at insertion time is loaded (or failed). */
+  ready: () => Promise<void>
+}
 
 /**
  * Browser loader. It is minified by `scripts/build-loader.ts` and inlined into the HTML,
@@ -11,17 +17,24 @@ export type ClientManifest = Record<string, Array<[file: string, strategy: strin
  * For every `<link rel="stylesheet">` of a split source file (already in the page or added later,
  * e.g. by Vite when a lazy chunk is loaded) it inserts the parts according to their load strategy.
  * Every part is inserted right after the closest preceding part of the same source (or after the
- * source itself), so the parts keep the relative order they had in the source.
+ * source itself), so the parts keep their order. Each source gets its own part links, even when
+ * another source already loaded the same file: its position in the cascade matters.
  *
- * Parts the server already rendered (`link` / `blocking` strategies, on source links marked with
- * `data-css-split`) are not inserted again; while the document is loading, such a source is only
- * handled once all of its server-rendered parts are parsed, so the order is known.
+ * Parts the server already rendered (`link` / `blocking` strategies, right after source links
+ * marked with `data-css-split`) are not inserted again; while the document is loading, such a
+ * source is only handled once all of its server-rendered parts are parsed, so the order is known.
+ *
+ * Parts get the `media` of their source too (`<link media="print">`), and its `rel` and `title`
+ * (alternate style sheets). When a source link is removed, its parts are removed and its pending
+ * media listeners are dropped.
  */
 export function cssSplitterLoader(manifest: ClientManifest): void {
   const keys = Object.keys(manifest)
-  const handled = new WeakSet<Element>()
+  const sources = new Map<HTMLLinkElement, () => void>()
   const pending = new Set<HTMLLinkElement>()
+  const loading = new Set<Promise<void>>()
   const SERVER_STRATEGIES = ['link', 'blocking']
+  const MARK = 'data-css-splitter'
 
   const findKey = (path: string): string | undefined => {
     for (const key of keys) {
@@ -31,17 +44,41 @@ export function cssSplitterLoader(manifest: ClientManifest): void {
     return undefined
   }
 
-  const findLink = (href: string): HTMLLinkElement | undefined => {
-    const links = document.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]')
-    for (let i = 0; i < links.length; i++) {
-      if (links[i]!.getAttribute('href') === href)
-        return links[i]
+  const isStylesheet = (node: Node): node is HTMLLinkElement =>
+    node.nodeName === 'LINK' && !!(node as HTMLLinkElement).relList && (node as HTMLLinkElement).relList.contains('stylesheet')
+
+  /** Conjunction of two media query lists: `print` and `(min-width: 1px), (max-width: 2px)`. */
+  const combine = (a: string, b?: string): string => {
+    if (!b)
+      return a
+    if (!a)
+      return b
+    const list = (query: string) => query.split(',').map(q => q.trim()).filter(Boolean)
+    const out: string[] = []
+    for (const x of list(a)) {
+      for (const y of list(b))
+        out.push(x[0] !== '(' || y[0] === '(' ? `${x} and ${y}` : `${y} and ${x}`)
     }
-    return undefined
+    return out.join(', ')
+  }
+
+  const track = (part: HTMLLinkElement) => {
+    const promise = new Promise<void>((resolve) => {
+      const done = () => {
+        loading.delete(promise)
+        resolve()
+      }
+      part.addEventListener('load', done)
+      part.addEventListener('error', () => {
+        console.error(`[nuxt-css-splitter] Failed to load ${part.href}`)
+        done()
+      })
+    })
+    loading.add(promise)
   }
 
   const handle = (link: HTMLLinkElement) => {
-    if (handled.has(link) || !link.relList || !link.relList.contains('stylesheet'))
+    if (sources.has(link) || !isStylesheet(link) || link.hasAttribute(MARK))
       return
     const href = link.getAttribute('href')
     if (!href)
@@ -53,76 +90,103 @@ export function cssSplitterLoader(manifest: ClientManifest): void {
 
     const base = path.slice(0, path.length - key.length)
     const parts = manifest[key]!
-    const fromServer = link.hasAttribute('data-css-split')
+    const own: Array<HTMLLinkElement | undefined> = []
 
-    if (fromServer && document.readyState === 'loading') {
-      for (const [file, strategy] of parts) {
-        if (SERVER_STRATEGIES.includes(strategy) && !findLink(base + file)) {
-          pending.add(link)
-          return
-        }
+    if (link.hasAttribute('data-css-split')) {
+      // Parts rendered by the server follow their source.
+      let next = link.nextElementSibling
+      while (next && next.hasAttribute(MARK)) {
+        const nextHref = next.getAttribute('href')
+        const index = parts.findIndex(([file], i) => !own[i] && base + file === nextHref)
+        if (index >= 0)
+          own[index] = next as HTMLLinkElement
+        next = next.nextElementSibling
+      }
+      if (document.readyState === 'loading' && parts.some(([, strategy], i) => SERVER_STRATEGIES.includes(strategy) && !own[i])) {
+        pending.add(link)
+        return
       }
     }
 
     pending.delete(link)
-    handled.add(link)
+    const cleanups: Array<() => void> = []
+    sources.set(link, () => {
+      cleanups.forEach(cleanup => cleanup())
+      own.forEach(part => part && part.remove())
+    })
+
+    const sourceMedia = link.media && link.media !== 'all' ? link.media : ''
 
     const insert = (index: number) => {
-      const [file, , media] = parts[index]!
-      if (findLink(base + file))
+      if (own[index] || !link.isConnected)
         return
+      const [file, , media] = parts[index]!
       let anchor: Element = link
       for (let i = index - 1; i >= 0; i--) {
-        const previous = findLink(base + parts[i]![0])
-        if (previous) {
-          anchor = previous
+        if (own[i] && own[i]!.isConnected) {
+          anchor = own[i]!
           break
         }
       }
       const part = document.createElement('link')
-      part.rel = 'stylesheet'
+      part.rel = link.rel
+      if (link.title)
+        part.title = link.title
       part.href = base + file
-      if (media)
-        part.media = media
+      const partMedia = combine(sourceMedia, media)
+      if (partMedia)
+        part.media = partMedia
       if (link.crossOrigin !== null)
         part.crossOrigin = link.crossOrigin
-      part.setAttribute('data-css-splitter', '')
+      part.setAttribute(MARK, '')
+      own[index] = part
+      if (typeof matchMedia !== 'function' || matchMedia(partMedia || 'all').matches)
+        track(part)
       anchor.parentNode!.insertBefore(part, anchor.nextSibling)
     }
 
     parts.forEach(([, strategy, media], index) => {
-      if (fromServer && SERVER_STRATEGIES.includes(strategy))
+      if (own[index])
         return
 
-      if (strategy === 'js' && media && typeof matchMedia === 'function') {
-        const mql = matchMedia(media)
+      const query = combine(sourceMedia, media)
+      if (strategy === 'js' && query && typeof matchMedia === 'function') {
+        const mql = matchMedia(query)
         if (mql.matches) {
           insert(index)
+          return
         }
-        else {
-          const onChange = (event: { matches: boolean }) => {
-            if (!event.matches)
-              return
-            insert(index)
-            if (mql.removeEventListener)
-              mql.removeEventListener('change', onChange)
-            else
-              mql.removeListener(onChange)
-          }
-          if (mql.addEventListener)
-            mql.addEventListener('change', onChange)
+        const onChange = (event: { matches: boolean }) => {
+          if (!event.matches)
+            return
+          insert(index)
+          stop()
+        }
+        const stop = () => {
+          if (mql.removeEventListener)
+            mql.removeEventListener('change', onChange)
           else
-            mql.addListener(onChange)
+            mql.removeListener(onChange)
         }
+        if (mql.addEventListener)
+          mql.addEventListener('change', onChange)
+        else
+          mql.addListener(onChange)
+        cleanups.push(stop)
       }
       else if (strategy === 'idle') {
         const run = () => insert(index)
-        if (typeof requestIdleCallback === 'function')
-          requestIdleCallback(run, { timeout: 2000 })
-        else if (document.readyState === 'complete')
+        if (typeof requestIdleCallback === 'function') {
+          const id = requestIdleCallback(run, { timeout: 2000 })
+          cleanups.push(() => cancelIdleCallback(id))
+        }
+        else if (document.readyState === 'complete') {
           setTimeout(run, 1)
-        else
+        }
+        else {
           addEventListener('load', run)
+          cleanups.push(() => removeEventListener('load', run))
+        }
       }
       else {
         insert(index)
@@ -141,13 +205,25 @@ export function cssSplitterLoader(manifest: ClientManifest): void {
 
   new MutationObserver((records) => {
     for (const record of records) {
+      record.removedNodes.forEach((node) => {
+        const remove = sources.get(node as HTMLLinkElement)
+        if (remove && !(node as HTMLLinkElement).isConnected) {
+          sources.delete(node as HTMLLinkElement)
+          remove()
+        }
+        pending.delete(node as HTMLLinkElement)
+      })
       record.addedNodes.forEach((node) => {
-        if (node.nodeName === 'LINK')
-          handle(node as HTMLLinkElement)
+        if (isStylesheet(node))
+          handle(node)
       })
     }
     handlePending()
   }).observe(document.head, { childList: true })
+
+  ;(window as unknown as { __cssSplitter: CssSplitterRuntime }).__cssSplitter = {
+    ready: () => Promise.all([...loading]).then(() => {}),
+  }
 
   scan()
   document.addEventListener('DOMContentLoaded', scan)

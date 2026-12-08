@@ -26,6 +26,25 @@ function isStylesheet(tag: string): boolean {
   return (getAttr(tag, 'rel') ?? '').toLowerCase().split(/\s+/).includes('stylesheet')
 }
 
+/**
+ * Conjunction of two media query lists, the media type first:
+ * `print` and `(min-width: 1px), (max-width: 2px)` → `print and (min-width: 1px), print and (max-width: 2px)`.
+ * Kept in sync with `combine` in `src/client/loader.ts`.
+ */
+export function combineMedia(a: string, b?: string): string {
+  if (!b)
+    return a
+  if (!a)
+    return b
+  const list = (query: string) => query.split(',').map(q => q.trim()).filter(Boolean)
+  const out: string[] = []
+  for (const x of list(a)) {
+    for (const y of list(b))
+      out.push(x[0] !== '(' || y[0] === '(' ? `${x} and ${y}` : `${y} and ${x}`)
+  }
+  return out.join(', ')
+}
+
 /** Finds the manifest key of an asset URL (`/_nuxt/entry.X.css?v=1` → `entry.X.css`). */
 export function findManifestKey(href: string, manifest: ServerManifest): string | undefined {
   const path = href.split(/[?#]/)[0]!
@@ -50,7 +69,6 @@ export interface TransformHeadOptions {
  */
 export function transformHead(head: string[], options: TransformHeadOptions): string[] {
   const { manifest, loaderCode } = options
-  const rendered = new Set<string>()
   let loaderInserted = loaderCode === undefined
   let nonce: string | undefined
 
@@ -82,16 +100,22 @@ export function transformHead(head: string[], options: TransformHeadOptions): st
     const base = href.split(/[?#]/)[0]!.slice(0, -key.length)
     const crossorigin = hasAttr(tag, 'crossorigin') ? ` crossorigin${getAttr(tag, 'crossorigin') ? `="${escapeAttr(getAttr(tag, 'crossorigin')!)}"` : ''}` : ''
 
+    const sourceMedia = getAttr(tag, 'media')?.trim()
+    const media = (part: ServerManifestPart) => combineMedia(
+      sourceMedia && sourceMedia.toLowerCase() !== 'all' ? sourceMedia : '',
+      part.strategy === 'link' ? part.media : undefined,
+    )
+    const rel = getAttr(tag, 'rel')!
+    const title = getAttr(tag, 'title')
+
+    // Every source gets its own parts, even when another source rendered the same file:
+    // its position in the cascade matters.
     let parts = ''
     for (const part of manifest[key]!) {
       if (!SERVER_STRATEGIES.has(part.strategy))
         continue
-      const partHref = base + part.file
-      if (rendered.has(partHref))
-        continue
-      rendered.add(partHref)
-      const media = part.strategy === 'link' && part.media ? ` media="${escapeAttr(part.media)}"` : ''
-      parts += `<link rel="stylesheet" href="${escapeAttr(partHref)}"${media}${crossorigin} data-css-splitter>`
+      const partMedia = media(part)
+      parts += `<link rel="${escapeAttr(rel)}" href="${escapeAttr(base + part.file)}"${partMedia ? ` media="${escapeAttr(partMedia)}"` : ''}${title ? ` title="${escapeAttr(title)}"` : ''}${crossorigin} data-css-splitter>`
     }
 
     const marked = tag.replace(/^<link\b/i, '<link data-css-split')

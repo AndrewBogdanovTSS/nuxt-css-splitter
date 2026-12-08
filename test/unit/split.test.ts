@@ -1,5 +1,7 @@
+import postcss from 'postcss'
 import { describe, expect, it } from 'vitest'
 
+import { findCascadeConflicts } from '../../src/core/cascade'
 import { getSizeLimit, resolveSplitOptions } from '../../src/core/options'
 import type { UserSplitOptions } from '../../src/core/options'
 import { measureSize } from '../../src/core/size'
@@ -208,6 +210,16 @@ describe('splitCss: cascade layers', () => {
     expect(reset.css).toBe('@layer base, base.reset, base.typography;@layer base{.a{color:red}}@layer base.typography{h1{font-size:2em}}')
   })
 
+  it('gives a sublayer the group of its most specific selector', () => {
+    const css = '@layer base{@layer reset{*{margin:0}}.a{color:red}}@layer base.typography{h1{font-size:2em}}'
+    const r = split(css, { layers: { split: { base: ['base'], reset: ['base.reset'] }, strategies: { reset: 'idle' } } })
+    expect(r.parts.map(p => [p.key, p.strategy, p.css])).toEqual([
+      ['reset|', 'idle', '@layer base{@layer reset{*{margin:0}}}'],
+      ['base|', 'blocking', '@layer base{.a{color:red}}@layer base.typography{h1{font-size:2em}}'],
+    ])
+    expect(r.css).toBe('@layer base, base.reset, base.typography;')
+  })
+
   it('collects layers declared by @import', () => {
     const r = split('@import url(a.css) layer(vendor);@layer app{.a{color:red}}', { layers: true })
     expect(r.layerOrder).toEqual(['vendor', 'app'])
@@ -215,17 +227,35 @@ describe('splitCss: cascade layers', () => {
   })
 
   it('leaves anonymous layers in place', () => {
-    const r = split('@layer{.a{color:red}}@layer named{.b{color:red}}', { layers: true })
+    const r = split('@layer named{.b{color:red}}@layer{.a{color:red}}', { layers: true })
     expect(r.parts.map(p => p.key)).toEqual(['named|'])
     expect(r.css).toBe('@layer named;@layer{.a{color:red}}')
-    expect(r.warnings.some(w => w.includes('anonymous'))).toBe(true)
+    expect(r.warnings).toEqual([])
+  })
+
+  it('moves no layered content when an anonymous layer comes before a named one', () => {
+    // `@layer named;` at the top would put `named` before the anonymous layer.
+    const css = '@layer{.a{color:red}}@layer named{.a{color:blue}}@media (min-width:1000px){.b{color:red}@layer named{.c{color:red}}}'
+    const r = split(css, { layers: true })
+    expect(r.parts.map(p => [p.key, p.css])).toEqual([['|(min-width: 1000px)', '@media (min-width:1000px){.b{color:red}}']])
+    expect(r.css).toBe('@layer{.a{color:red}}@layer named{.a{color:blue}}@media (min-width:1000px){@layer named{.c{color:red}}}')
+    expect(r.warnings).toEqual(['Layered content is not moved: the anonymous cascade layer before "named".'])
+  })
+
+  it('moves no layered content when a layer is first declared inside a conditional rule', () => {
+    // Below 2000px `b` comes first; `@layer a, b;` at the top would put `a` first everywhere.
+    const css = '@media (min-width:2000px){@layer a{.x{color:green}}}@layer b{.x{color:red}}@layer a{.x{color:green}}'
+    const r = split(css, { layers: true })
+    expect(r.parts).toEqual([])
+    expect(r.css).toBe(css)
+    expect(r.warnings).toEqual(['Layered content is not moved: the cascade layer "a" is first declared inside a conditional rule.'])
   })
 
   it('splits a layer nested in a media query by layer and media', () => {
-    const r = split('@media (min-width:1000px){@layer ui{.a{color:blue}}}', { layers: true })
+    const r = split('@layer ui;@media (min-width:1000px){@layer ui{.a{color:blue}}}', { layers: true })
     expect(r.parts.map(p => p.key)).toEqual(['ui|(min-width: 1000px)'])
     expect(r.parts[0]!.css).toBe('@media (min-width:1000px){@layer ui{.a{color:blue}}}')
-    expect(r.warnings.some(w => w.includes('conditional'))).toBe(true)
+    expect(r.warnings).toEqual([])
   })
 })
 
@@ -245,9 +275,11 @@ describe('splitCss: cascade check', () => {
   })
 
   it('reports parts loaded in another order than they appeared in', () => {
-    const r = split('@media (a){.a{color:blue}}@media (b){.a{color:red}}@media (a){.a{color:green}}')
-    // part (a) is loaded before part (b), so the last (a) rule loses against (b)
-    expect(r.conflicts.map(c => [c.movedTo, c.overriddenBy])).toEqual([['@media (b)', '@media (a)']])
+    // A cycle that is left when segments are not split (only possible through the checker itself).
+    const root = postcss.parse('@media (a){.a{color:blue}}@media (b){.a{color:red}}')
+    const keys = new Map(root.nodes.map((node, i) => [node, i === 0 ? '|(a)' : '|(b)']))
+    expect(findCascadeConflicts(root, node => keys.get(node), ['|(b)', '|(a)']).map(c => [c.movedTo, c.overriddenBy]))
+      .toEqual([['@media (a)', '@media (b)']])
   })
 
   it('can be turned off', () => {
@@ -277,9 +309,32 @@ describe('splitCss: order of parts', () => {
 
   it('keeps the first appearance order for independent or interleaved parts', () => {
     expect(split('@media (b){.x{color:red}}@media (a){.y{margin:0}}').parts.map(p => p.media)).toEqual(['(b)', '(a)'])
-    // components: (a) (b) (a) (b) with the same property both ways
-    const r = split('@media (a){.c1{color:red}}@media (b){.c1{color:blue}}@media (a){.c2{color:red}}@media (b){.c2{color:blue}}')
-    expect(r.parts.map(p => p.media)).toEqual(['(a)', '(b)'])
+  })
+
+  describe('interleaved parts', () => {
+    it('splits parts that interleave both ways into segments', () => {
+      // An element with `x y z` is green: `(min-width: 640px)` is loaded before and after `(min-width: 768px)`.
+      const r = split('@media (min-width:640px){.x{color:blue}}@media (min-width:768px){.y{color:red}}@media (min-width:640px){.z{color:green}}')
+      expect(r.css).toBe('')
+      expect(r.parts.map(p => [p.key, p.css])).toEqual([
+        ['|(min-width: 640px)', '@media (min-width:640px){.x{color:blue}}'],
+        ['|(min-width: 768px)', '@media (min-width:768px){.y{color:red}}'],
+        ['|(min-width: 640px)#2', '@media (min-width:640px){.z{color:green}}'],
+      ])
+      expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px)', '(min-width: 768px)', '(min-width: 640px)'])
+      expect(r.conflicts).toEqual([])
+    })
+
+    it('keeps the runs that do not need a segment together', () => {
+      const r = split('@media (a){.x{color:red}}@media (b){.y{color:blue}}@media (a){.z{color:green}}@media (c){.m{margin:0}}@media (a){.w{gap:0}}')
+      expect(r.parts.map(p => p.key)).toEqual(['|(a)', '|(b)', '|(a)#2', '|(c)'])
+      expect(r.parts[2]!.css).toBe('@media (a){.z{color:green}}@media (a){.w{gap:0}}')
+    })
+
+    it('splits every part of a cycle', () => {
+      const r = split('@media (a){.c1{color:red}}@media (b){.c1{color:blue}}@media (a){.c2{color:red}}@media (b){.c2{color:blue}}')
+      expect(r.parts.map(p => p.key)).toEqual(['|(a)', '|(b)', '|(a)#2', '|(b)#2'])
+    })
   })
 
   it('ignores declarations of other layers and other importance', () => {
@@ -289,7 +344,7 @@ describe('splitCss: order of parts', () => {
 })
 
 describe('size limits', () => {
-  const rule = (selector: string, n = 1) => `${selector}{${Array.from({ length: n }, (_, i) => `--v${i}:${i}px`).join(';')}}`
+  const rule = (selector: string, n = 1, prefix = 'v') => `${selector}{${Array.from({ length: n }, (_, i) => `--${prefix}${i}:${i}px`).join(';')}}`
 
   it('measures the part file, wrappers included', () => {
     const css = '@supports (display:grid){@media (min-width:1000px){.a{gap:1px}}}'
@@ -335,20 +390,53 @@ describe('size limits', () => {
     expect(r.css).toContain('@layer base')
   })
 
+  describe('small parts that override extracted parts', () => {
+    const sm = `@media (min-width:640px){.sm\\:p-4{padding:16px}${Array.from({ length: 20 }, (_, i) => `.sm\\:m-${i}{margin:${i}px}`).join('')}}`
+    const lg = '@media (min-width:1024px){.lg\\:p-8{padding:32px}}'
+
+    it('extracts a small part that overrides an extracted part', () => {
+      // `lg:p-8` in the source would load before `sm:p-4` and lose.
+      const r = split(`.p-1{padding:1px}${sm}${lg}`, { minSize: 200 })
+      expect(r.css).toBe('.p-1{padding:1px}')
+      expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px)', '(min-width: 1024px)'])
+    })
+
+    it('keeps a small part that is overridden by an extracted part', () => {
+      const r = split(`.p-1{padding:1px}${lg}${sm}`, { minSize: 200 })
+      expect(r.css).toBe(`.p-1{padding:1px}${lg}`)
+      expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px)'])
+    })
+
+    it('follows chains of small parts', () => {
+      // `xl` only overrides `lg` (gap), which is extracted because it overrides `sm` (padding).
+      const lgGap = '@media (min-width:1024px){.lg\\:p-8{padding:32px;gap:8px}}'
+      const xl = '@media (min-width:1280px){.xl\\:gap-12{gap:48px}}'
+      const r = split(`.p-1{padding:1px}${sm}${lgGap}${xl}`, { minSize: 200 })
+      expect(r.css).toBe('.p-1{padding:1px}')
+      expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px)', '(min-width: 1024px)', '(min-width: 1280px)'])
+    })
+
+    it('ignores other properties and other layers', () => {
+      const r = split(`${sm}@media (min-width:1024px){.lg\\:gap-8{gap:32px}}@layer u{${lg}}`, { minSize: 200 })
+      expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px)'])
+    })
+  })
+
   describe('media.mergeSmall', () => {
     const css = [
       '.a{color:red}',
       `@media (min-width:640px){${rule('.a', 2)}}`,
       `@media (min-width:768px){${rule('.a', 2)}}`,
       `@media (min-width:1024px){${rule('.a', 40)}}`,
-      `@media print{${rule('.a', 2)}}`,
+      // Other properties: `print` does not override the `min-width` parts.
+      `@media print{${rule('.a', 2, 'p')}}`,
     ].join('')
 
     it('merges small media parts into one part loaded on any of their queries', () => {
       const r = split(css, { minSize: 100, media: { mergeSmall: true, overrides: [] } })
       expect(r.css).toBe('.a{color:red}')
       expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px), (min-width: 768px), print', '(min-width: 1024px)'])
-      expect(r.parts[0]!.css).toBe(`@media (min-width:640px){${rule('.a', 2)}}@media (min-width:768px){${rule('.a', 2)}}@media print{${rule('.a', 2)}}`)
+      expect(r.parts[0]!.css).toBe(`@media (min-width:640px){${rule('.a', 2)}}@media (min-width:768px){${rule('.a', 2)}}@media print{${rule('.a', 2, 'p')}}`)
       expect(r.parts[0]!.strategy).toBe('js')
     })
 

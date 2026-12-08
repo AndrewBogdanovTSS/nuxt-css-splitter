@@ -2,8 +2,8 @@ import postcss from 'postcss'
 import type { AtRule, ChildNode, Container, Root } from 'postcss'
 
 import { findCascadeConflicts } from './cascade'
-import { collectLayerOrder, getLayerBlockName, getLayerGroup } from './layers'
-import { orderParts } from './order'
+import { collectLayerOrder, getLayerBlockName, getLayerGroup, getLayerOrderHazard } from './layers'
+import { orderParts, partDependencies, splitCycles } from './order'
 import { getMediaStrategy, isMediaSelected, normalizeMediaQuery } from './media'
 import { getSizeLimit } from './options'
 import { byteLength, measureSize } from './size'
@@ -28,8 +28,6 @@ interface Context {
    * `undefined` when there is none, `null` when it is not selected for extraction.
    */
   media: string | null | undefined
-  /** Inside a conditional at-rule (affects the layer order of the stylesheet). */
-  conditional: boolean
 }
 
 interface Leaf {
@@ -132,12 +130,15 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
   const wantsLayers = options.layers.enabled && rootFeatures.layer
 
   const layerOrder = rootFeatures.layer ? collectLayerOrder(root) : []
+  // Layered content is only moved when the layer order can be declared at the top of the source.
+  const layerHazard = rootFeatures.layer ? getLayerOrderHazard(root) : undefined
+  if (layerHazard && (wantsLayers || wantsMedia))
+    warnings.push(`Layered content is not moved: ${layerHazard}.`)
 
   if (!wantsMedia && !wantsLayers)
     return { css: source, parts: [], layerOrder, warnings, conflicts: [] }
 
   const leaves: Leaf[] = []
-  const conditionalLayers = new Set<string>()
 
   const enters = (node: ChildNode, ctx: Context): Context => {
     if (node.type !== 'atrule')
@@ -151,13 +152,11 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
         ? null
         : ctx.layer ? `${ctx.layer}.${own}` : own
 
-      if (layer && ctx.conditional)
-        conditionalLayers.add(layer)
-
       return {
         ...ctx,
         layer,
-        layerGroup: ctx.layerGroup ?? (layer ? getLayerGroup(layer, options.layers) : undefined),
+        // The most specific selector wins: `base.reset` can have another group than `base`.
+        layerGroup: layer ? getLayerGroup(layer, options.layers) : ctx.layerGroup,
       }
     }
 
@@ -166,12 +165,8 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
       return {
         ...ctx,
         media: isMediaSelected(query, options.media) ? query : null,
-        conditional: true,
       }
     }
-
-    if (CONDITIONAL_AT_RULES.has(name))
-      return { ...ctx, conditional: true }
 
     return ctx
   }
@@ -183,14 +178,30 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
     const f = features.get(node)
     if (!f)
       return false
-    if (f.anonymousLayer)
+    if (f.anonymousLayer || (layerHazard && f.layer))
       return true
     if (wantsMedia && f.media && ctx.media === undefined)
       return true
     if (wantsLayers && f.layer && ctx.layerGroup === undefined)
       return true
+    if (wantsLayers && f.layer && ctx.layer && groupChanges(node as Container, ctx.layer, ctx.layerGroup!))
+      return true
     return false
   }
+
+  /** Whether a layer nested in `container` (inside the layer `layer`) belongs to another group than `group`. */
+  const groupChanges = (container: Container, layer: string, group: string): boolean => container.some((child) => {
+    if (child.type !== 'atrule' && child.type !== 'rule')
+      return false
+    if (isLayerBlock(child)) {
+      const own = getLayerBlockName(child)
+      if (own === null)
+        return false
+      const full = `${layer}.${own}`
+      return getLayerGroup(full, options.layers) !== group || groupChanges(child, full, group)
+    }
+    return !!child.nodes && groupChanges(child, layer, group)
+  })
 
   const walk = (container: Container, ctx: Context) => {
     container.each((node) => {
@@ -202,6 +213,9 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
       }
 
       const nodeCtx = enters(node, ctx)
+
+      if (layerHazard && nodeCtx.layer !== undefined)
+        return
 
       if (mustDescend(node, nodeCtx)) {
         walk(node as Container, { ...nodeCtx, ancestors: [...ctx.ancestors, node as Container] })
@@ -219,7 +233,7 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
     })
   }
 
-  walk(root, { ancestors: [], layer: undefined, media: undefined, conditional: false })
+  walk(root, { ancestors: [], layer: undefined, media: undefined })
 
   // Decide which parts are big enough, measuring the files they would be.
   const infos = new Map<string, PartInfo & { strategy: LoadStrategy }>()
@@ -249,10 +263,27 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
   if (options.media.mergeSmall)
     mergeSmallParts(small)
 
+  extractOverriddenParts()
+
   if (extracted.size === 0)
     return { css: source, parts: [], layerOrder, warnings, conflicts: [] }
 
   const movedLeaves = leaves.filter(leaf => extracted.has(leaf.key))
+  const segments = splitCycles(movedLeaves)
+  if (segments.size > 0) {
+    // Parts cut into segments: rebuild every segment, the first one keeps the key of the part.
+    const cut = new Set(segments.values())
+    const regrouped = new Map<string, Leaf[]>()
+    for (const leaf of movedLeaves) {
+      if (cut.has(segments.get(leaf.key) ?? leaf.key))
+        regrouped.set(leaf.key, [...(regrouped.get(leaf.key) ?? []), leaf])
+    }
+    for (const [key, list] of regrouped) {
+      infos.set(key, infos.get(segments.get(key) ?? key)!)
+      leavesByKey.set(key, list)
+      builtCss.set(key, buildPart(list).toString().trim())
+    }
+  }
   const movedKeys = new Map<ChildNode, string>(movedLeaves.map(leaf => [leaf.node, leaf.key]))
   const partOrder = orderParts(movedLeaves)
   const conflicts = options.cascadeCheck === false ? [] : findCascadeConflicts(root, node => movedKeys.get(node), partOrder)
@@ -280,14 +311,8 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
         (container as unknown as ChildNode).remove()
     })
 
-  if (movesLayeredContent && layerOrder.length > 0) {
+  if (movesLayeredContent && layerOrder.length > 0)
     prependLayerOrder(root, layerOrder)
-    const conditional = layerOrder.filter(l => conditionalLayers.has(l))
-    if (conditional.length > 0)
-      warnings.push(`Cascade layers first declared inside conditional rules: ${conditional.join(', ')}. Their order is now declared unconditionally.`)
-    if (rootFeatures.anonymousLayer)
-      warnings.push('The stylesheet has anonymous cascade layers: declaring the named layer order at the top may move named layers before them.')
-  }
 
   fixStatementSemicolons([root, ...touched])
 
@@ -347,6 +372,27 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
       leavesByKey.set(key, list)
       builtCss.set(key, css)
       extracted.add(key)
+    }
+  }
+
+  /**
+   * A part that stays in the source is loaded before every extracted part. When it used to
+   * override an extracted part (`lg:p-8` after `sm:p-4`), it is extracted too, whatever its size.
+   */
+  function extractOverriddenParts() {
+    if (extracted.size === 0)
+      return
+    const { firstAppearance, after } = partDependencies(leaves)
+    const kept = firstAppearance.filter(key => !extracted.has(key))
+    let changed = true
+    while (changed) {
+      changed = false
+      for (const key of kept) {
+        if (!extracted.has(key) && [...extracted].some(x => after.get(x)?.has(key))) {
+          extracted.add(key)
+          changed = true
+        }
+      }
     }
   }
 }

@@ -105,7 +105,10 @@ export interface SplitOptions {
 
 /** A piece of CSS moved out of a source file. */
 export interface SplitPart {
-  /** Stable key of the part inside its source: `<layer group>|<media query>`. */
+  /**
+   * Stable key of the part inside its source: `<layer group>|<media query>`, with `#2`, `#3`, ...
+   * for the next segments of a part that had to be loaded both before and after another part.
+   */
   key: string
   layer?: string
   media?: string

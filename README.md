@@ -19,14 +19,29 @@ Nuxt 4 module that splits the CSS of your production build by **media queries** 
 
 1. During `nuxt build`, a client-only Vite plugin rewrites the CSS assets right before they are written (`generateBundle`): matching `@media` / `@layer` blocks move to new files next to the source, and a manifest records which parts belong to which source file.
 2. Nitro copies the final files and serves them as usual (no post-processing of `.output`).
-3. A Nitro plugin (`render:html`) renders the parts that are loaded by `<link>` (`link` / `blocking` strategies) right after their source stylesheet, and inlines a small loader (~1.8 kB) before the first stylesheet.
+3. A Nitro plugin (`render:html`) renders the parts that are loaded by `<link>` (`link` / `blocking` strategies) right after their source stylesheet, and inlines a small loader (~2.9 kB) before the first stylesheet.
 4. The loader watches `<link rel="stylesheet">` tags (including the ones Vite adds when a lazy page is loaded) and inserts the remaining parts right after their source, when their media query matches.
 
-Every part is inserted right after its source stylesheet, so the order between CSS files of the page is the same as before.
+Every part is inserted right after its source stylesheet, so the order between CSS files of the page is the same as before. More precisely:
+
+- Each source gets its own part links. When two sources share a part file (equal layers), it is linked after both: the browser downloads it once, and both positions in the cascade are kept.
+- Parts get the `media`, `rel` and `title` of their source: the parts of `<link media="print">` only apply to print.
+- When a source link is removed, its parts are removed too, and their pending media listeners are dropped.
+- On client-side navigation, the new page is shown once its parts whose media matches are loaded, the same way Vite waits for the page's own CSS (`awaitParts`). A part that fails to load is logged and does not block the navigation.
 
 ### Order of parts
 
 All blocks with the same media query (and layer) of a file go into one part, so the parts are ordered by their declarations: a part is loaded after every part whose declarations of the same property it used to override (same cascade layer, same importance). For example, UnoCSS (`preset-wind3`) outputs a shortcut with a `md:` variant before the `sm:` utilities; the `md:` part is still loaded after the `sm:` part, so `sm:text-base md:text-lg` keeps working. Parts that do not depend on each other keep their order of first appearance.
+
+When two parts interleave both ways, one of them is cut into segments, each one a file with the same media query (and layer):
+
+```css
+@media (min-width: 640px) { .x { color: blue } }
+@media (min-width: 768px) { .y { color: red } }
+@media (min-width: 640px) { .z { color: green } }
+```
+
+becomes three files loaded in this order: `640px` (`.x`), `768px` (`.y`), `640px` (`.z`), so an element with `x y z` stays green.
 
 ## Setup
 
@@ -96,6 +111,8 @@ export default defineNuxtConfig({
 
     // 'warn' | 'error' | false
     cascadeCheck: 'warn',
+    // Hold client-side navigation until the new page's matching parts are loaded.
+    awaitParts: true,
     // Turn off Nuxt `features.inlineStyles`, so page CSS is linked (and can be split).
     disableInlineStyles: true,
     // Print what was split after the client build.
@@ -123,6 +140,8 @@ Sizes are measured on the file a part would become (wrappers such as `@media`, `
 ### `minSize`
 
 A part smaller than `minSize` stays in its source file: an extra request for a few rules costs more than it saves.
+
+A part that stays in the source is loaded before every extracted part. So when a small part overrides an extracted part (`sm:p-4` is extracted, the small `lg:` part has `lg:p-8`), it is extracted anyway, whatever its size, and loaded after that part. The same [ordering rules](#order-of-parts) apply.
 
 ```ts
 cssSplitter: {
@@ -184,11 +203,18 @@ With `layers: true` this becomes:
 
 File names of the parts only depend on their own content, so `layer.base.*.css` keeps its URL (and its browser cache) when you change a component.
 
+Nested layers go to the group of the most specific selector: with `split: { base: ['base'], reset: ['base.reset'] }`, `@layer base { @layer reset { … } }` goes to `layer.reset.*.css` and the rest of `base` to `layer.base.*.css`.
+
 ### The layer order is preserved
 
 The order of cascade layers is the order in which their names first appear. Moving `@layer base { … }` to a file loaded after the source could change it. So whenever layered content is moved, the module declares the full layer order at the top of the source (`@layer theme, base, components, utilities;`), and the order no longer depends on which file loads first.
 
 Anonymous layers (`@layer { … }`) are never moved: a moved anonymous layer would be a different layer.
+
+That declaration can not keep the order in two cases, and then no layered content of the file is moved (the report says why):
+
+- an anonymous layer comes before the first appearance of a named layer: the declaration would move the named layer before it;
+- a named layer first appears inside a conditional rule (`@media (min-width: 2000px) { @layer a { … } }`): its position depends on the condition, the declaration would make it unconditional. Declare the order at the top yourself (`@layer a, b;`), as Tailwind CSS and UnoCSS do.
 
 > "Cascade layers" here means CSS `@layer`, not [Nuxt layers](https://nuxt.com/docs/getting-started/layers).
 
@@ -203,12 +229,34 @@ Moving a rule into a file that is loaded later can change which declaration wins
 
 The build report lists such declarations (`cascadeCheck: 'warn'`), or the build fails (`cascadeCheck: 'error'`). The check compares equal selectors in the same layer, it does not compute specificity. Mobile-first CSS (base styles first, `min-width` queries after) has no such conflicts.
 
+## Service workers (PWA)
+
+A service worker that precaches every `.css` file (for example `@vite-pwa/nuxt` with `globPatterns: ['**/*.{js,css,…}']`) downloads all media parts when it installs, also the ones whose query never matches on the device. Leave the media parts out of the precache and cache them when they are requested. Their names contain the query (`entry.w-gte-1000px.[hash].css`), so with the default queries:
+
+```ts
+export default defineNuxtConfig({
+  pwa: {
+    workbox: {
+      globPatterns: ['**/*.{js,css,png,svg,ico}'],
+      globIgnores: ['**/node_modules/**/*', '**/*.w-gte-*.css', '**/*.w-lte-*.css', '**/*.print.*.css'],
+      runtimeCaching: [{
+        urlPattern: ({ request }) => request.destination === 'style',
+        handler: 'CacheFirst',
+      }],
+    },
+  },
+})
+```
+
+Adapt the patterns to the queries you split (`slugify` in `src/core/naming.ts` shows how a query becomes a file name). Layer parts (`layer.*.css`) are loaded on every page and can stay in the precache.
+
 ## Limitations
 
 - Production builds only.
 - Inlined `<style>` tags are not split; `disableInlineStyles` (default) makes Nuxt link page CSS instead.
 - Nuxt Islands (`<NuxtIsland>`) responses are not handled yet.
 - Media queries inside anonymous layers are not split.
+- Layered content is not moved out of files whose layer order depends on anonymous layers or conditional rules.
 - Specificity is not part of the cascade check.
 
 ## Development

@@ -74,6 +74,80 @@ export function collectLayerOrder(root: Root): string[] {
   return order
 }
 
+const CONDITIONAL_AT_RULES = new Set(['media', 'supports', 'container', 'scope', 'when', 'else'])
+
+/**
+ * Why the named layer order can not be declared at the top of the stylesheet without changing
+ * it, or `undefined` when it can:
+ * - an anonymous layer comes before the first appearance of a named layer: the declaration
+ *   would move the named layer before it;
+ * - a named layer first appears inside a conditional rule (`@media`, `@supports`, ...): its
+ *   position depends on the condition, the declaration would make it unconditional.
+ */
+export function getLayerOrderHazard(root: Root): string | undefined {
+  const seen = new Set<string>()
+  let anonymous = false
+  let hazard: string | undefined
+
+  const appear = (name: string, conditional: boolean) => {
+    if (seen.has(name))
+      return
+    seen.add(name)
+    if (anonymous)
+      hazard ??= `the anonymous cascade layer before "${name}"`
+    else if (conditional)
+      hazard ??= `the cascade layer "${name}" is first declared inside a conditional rule`
+  }
+
+  const walk = (container: Container, prefix: string | null | undefined, conditional: boolean) => {
+    container.each((node) => {
+      if (hazard)
+        return false
+      if (node.type === 'rule') {
+        walk(node, prefix, conditional)
+        return
+      }
+      if (node.type !== 'atrule')
+        return
+
+      const name = node.name.toLowerCase()
+      if (name === 'import') {
+        const layer = LAYER_IN_IMPORT_RE.exec(node.params)?.[1]?.trim()
+        if (layer && prefix !== null)
+          appear(prefix ? `${prefix}.${layer}` : layer, conditional)
+        return
+      }
+      if (name === 'layer') {
+        if (!node.nodes) {
+          if (prefix !== null)
+            parseLayerNames(node.params).forEach(n => appear(prefix ? `${prefix}.${n}` : n, conditional))
+          return
+        }
+        const own = getLayerBlockName(node)
+        if (own === null) {
+          anonymous = true
+          walk(node, null, conditional)
+          return
+        }
+        if (prefix === null) {
+          walk(node, null, conditional)
+          return
+        }
+        const full = prefix ? `${prefix}.${own}` : own
+        const segments = full.split('.')
+        segments.forEach((_, i) => appear(segments.slice(0, i + 1).join('.'), conditional))
+        walk(node, full, conditional)
+        return
+      }
+      if (node.nodes)
+        walk(node, prefix, conditional || CONDITIONAL_AT_RULES.has(name))
+    })
+  }
+
+  walk(root, undefined, false)
+  return hazard
+}
+
 /**
  * Resolves the file group of a (full) layer name according to the `split` option,
  * or `undefined` when the layer is not extracted.

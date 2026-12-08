@@ -1,4 +1,4 @@
-import { addServerPlugin, addTypeTemplate, addVitePlugin, createResolver, defineNuxtModule, useLogger } from '@nuxt/kit'
+import { addPlugin, addServerPlugin, addTypeTemplate, addVitePlugin, createResolver, defineNuxtModule, useLogger } from '@nuxt/kit'
 
 import { formatReport } from './build/report'
 import { cssSplitterVitePlugin } from './build/vite-plugin'
@@ -48,6 +48,12 @@ export interface ModuleOptions extends UserSplitOptions {
    * @default 'warn'
    */
   cascadeCheck?: 'warn' | 'error' | false
+  /**
+   * Hold client-side navigation until the parts of the new page whose media matches are loaded,
+   * as Vite does for the page's own CSS. A part that fails to load is logged and does not block.
+   * @default true
+   */
+  awaitParts?: boolean
 }
 
 const VIRTUAL_ID = '#nuxt-css-splitter'
@@ -65,6 +71,7 @@ export default defineNuxtModule<ModuleOptions>({
     disableInlineStyles: true,
     report: true,
     cascadeCheck: 'warn',
+    awaitParts: true,
   },
   setup(options, nuxt) {
     const resolver = createResolver(import.meta.url)
@@ -119,5 +126,7 @@ export default defineNuxtModule<ModuleOptions>({
     })
 
     addServerPlugin(resolver.resolve('./runtime/server/plugin'))
+    if (options.awaitParts !== false)
+      addPlugin({ src: resolver.resolve('./runtime/plugin.client'), mode: 'client' })
   },
 })
