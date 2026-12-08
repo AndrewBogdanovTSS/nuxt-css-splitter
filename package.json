@@ -1,6 +1,6 @@
 {
   "name": "nuxt-css-splitter",
-  "version": "0.0.0",
+  "version": "0.1.1",
   "description": "Nuxt 4 module that splits CSS by media queries and cascade layers into dedicated files and loads them only when needed.",
   "keywords": [
     "nuxt",
@@ -21,9 +21,9 @@
   "bugs": "https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/issues",
   "license": "MIT",
   "type": "module",
-  "packageManager": "pnpm@10.34.9",
+  "packageManager": "pnpm@12.26.0",
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=24.0.0"
   },
   "exports": {
     ".": {
@@ -42,6 +42,11 @@
   "files": [
     "dist"
   ],
+  "changelog": {
+    "excludeAuthors": [
+      "noreply@anthropic.com"
+    ]
+  },
   "scripts": {
     "prepack": "pnpm build:loader && nuxt-module-build build",
     "build": "pnpm build:loader && nuxt-module-build build",
@@ -56,6 +61,7 @@
     "test:e2e": "vitest run --project e2e",
     "test:watch": "vitest watch",
     "test:types": "vue-tsc --noEmit",
+    "test:browser": "playwright-core install chromium",
     "package-check": "publint && attw --pack . --profile esm-only",
     "release": "pnpm lint && pnpm test && pnpm prepack && changelogen --release && pnpm publish && git push --follow-tags",
     "build:loader": "node scripts/build-loader.ts"
@@ -73,7 +79,7 @@
     "@nuxt/schema": "^4.7.1",
     "@nuxt/test-utils": "^4.3.3",
     "@tailwindcss/vite": "^4.3.5",
-    "@types/node": "^22.15.0",
+    "@types/node": "^24.19.4",
     "@unocss/nuxt": "^66.13.1",
     "changelogen": "^0.6.2",
     "esbuild": "^0.28.2",

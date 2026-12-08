@@ -6,6 +6,8 @@
 
 Nuxt 4 module that splits the CSS of your production build by **media queries** and **cascade layers** (`@layer`) into dedicated files, and loads them only when they are needed.
 
+[Live playground](https://andrewbogdanovtss.github.io/nuxt-css-splitter/): resize the window and watch the stylesheets load.
+
 - 📱 **Media queries**: `@media (min-width: 1024px) { … }` moves to its own file, which mobile devices never download.
 - 🧱 **Cascade layers**: stable layers (`theme`, `base`, `reset`) get their own content-hashed files, so they stay in the browser cache across deployments. Equal layers of different CSS chunks share one file.
 - 🔀 **Layer × media**: `@layer utilities { @media (min-width: 48rem) { … } }` is split by both.
@@ -102,7 +104,7 @@ export default defineNuxtConfig({
 })
 ```
 
-`media: false` and `layers: true` are shorthands.
+`media: false` and `layers: true` are shorthands. `layers: ['lazy', 'deferred']` is a shorthand for `layers: { split: ['lazy', 'deferred'] }`: only the listed layers are extracted.
 
 ### Load strategies
 
@@ -213,6 +215,7 @@ The build report lists such declarations (`cascadeCheck: 'warn'`), or the build 
 
 ```bash
 pnpm install
+pnpm test:browser    # download Chromium for the e2e tests; again after a playwright-core update
 pnpm dev:prepare     # stub the module, prepare the playground
 pnpm dev:build       # build the playground (the module is a no-op in dev)
 pnpm test            # unit + e2e (Playwright, Chromium)

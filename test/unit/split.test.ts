@@ -183,6 +183,13 @@ describe('splitCss: cascade layers', () => {
     expect(r.css).toBe('@layer theme, base, components, utilities;.x{color:red}@layer utilities{.p-1{padding:4px}}')
   })
 
+  it('accepts an array of layers as a shorthand for split', () => {
+    expect(resolveSplitOptions({ layers: ['theme', 'base'] }).layers)
+      .toEqual(resolveSplitOptions({ layers: { split: ['theme', 'base'] } }).layers)
+    const r = split(tw, { layers: ['base'] })
+    expect(r.parts.map(p => p.key)).toEqual(['base|', '|(width>=40rem)'])
+  })
+
   it('groups layers into one file', () => {
     const r = split(tw, { media: false, layers: { split: { stable: ['theme', 'base'] }, strategies: { stable: 'async' } } })
     expect(r.parts.map(p => [p.key, p.strategy])).toEqual([['stable|', 'async']])
