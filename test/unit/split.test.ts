@@ -217,17 +217,35 @@ describe('splitCss: cascade layers', () => {
   })
 
   it('leaves anonymous layers in place', () => {
-    const r = split('@layer{.a{color:red}}@layer named{.b{color:red}}', { layers: true })
+    const r = split('@layer named{.b{color:red}}@layer{.a{color:red}}', { layers: true })
     expect(r.parts.map(p => p.key)).toEqual(['named|'])
     expect(r.css).toBe('@layer named;@layer{.a{color:red}}')
-    expect(r.warnings.some(w => w.includes('anonymous'))).toBe(true)
+    expect(r.warnings).toEqual([])
+  })
+
+  it('moves no layered content when an anonymous layer comes before a named one', () => {
+    // `@layer named;` at the top would put `named` before the anonymous layer.
+    const css = '@layer{.a{color:red}}@layer named{.a{color:blue}}@media (min-width:1000px){.b{color:red}@layer named{.c{color:red}}}'
+    const r = split(css, { layers: true })
+    expect(r.parts.map(p => [p.key, p.css])).toEqual([['|(min-width: 1000px)', '@media (min-width:1000px){.b{color:red}}']])
+    expect(r.css).toBe('@layer{.a{color:red}}@layer named{.a{color:blue}}@media (min-width:1000px){@layer named{.c{color:red}}}')
+    expect(r.warnings).toEqual(['Layered content is not moved: the anonymous cascade layer before "named".'])
+  })
+
+  it('moves no layered content when a layer is first declared inside a conditional rule', () => {
+    // Below 2000px `b` comes first; `@layer a, b;` at the top would put `a` first everywhere.
+    const css = '@media (min-width:2000px){@layer a{.x{color:green}}}@layer b{.x{color:red}}@layer a{.x{color:green}}'
+    const r = split(css, { layers: true })
+    expect(r.parts).toEqual([])
+    expect(r.css).toBe(css)
+    expect(r.warnings).toEqual(['Layered content is not moved: the cascade layer "a" is first declared inside a conditional rule.'])
   })
 
   it('splits a layer nested in a media query by layer and media', () => {
-    const r = split('@media (min-width:1000px){@layer ui{.a{color:blue}}}', { layers: true })
+    const r = split('@layer ui;@media (min-width:1000px){@layer ui{.a{color:blue}}}', { layers: true })
     expect(r.parts.map(p => p.key)).toEqual(['ui|(min-width: 1000px)'])
     expect(r.parts[0]!.css).toBe('@media (min-width:1000px){@layer ui{.a{color:blue}}}')
-    expect(r.warnings.some(w => w.includes('conditional'))).toBe(true)
+    expect(r.warnings).toEqual([])
   })
 })
 

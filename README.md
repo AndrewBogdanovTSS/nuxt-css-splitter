@@ -209,6 +209,11 @@ The order of cascade layers is the order in which their names first appear. Movi
 
 Anonymous layers (`@layer { … }`) are never moved: a moved anonymous layer would be a different layer.
 
+That declaration can not keep the order in two cases, and then no layered content of the file is moved (the report says why):
+
+- an anonymous layer comes before the first appearance of a named layer: the declaration would move the named layer before it;
+- a named layer first appears inside a conditional rule (`@media (min-width: 2000px) { @layer a { … } }`): its position depends on the condition, the declaration would make it unconditional. Declare the order at the top yourself (`@layer a, b;`), as Tailwind CSS and UnoCSS do.
+
 > "Cascade layers" here means CSS `@layer`, not [Nuxt layers](https://nuxt.com/docs/getting-started/layers).
 
 ## Cascade check
@@ -228,6 +233,7 @@ The build report lists such declarations (`cascadeCheck: 'warn'`), or the build 
 - Inlined `<style>` tags are not split; `disableInlineStyles` (default) makes Nuxt link page CSS instead.
 - Nuxt Islands (`<NuxtIsland>`) responses are not handled yet.
 - Media queries inside anonymous layers are not split.
+- Layered content is not moved out of files whose layer order depends on anonymous layers or conditional rules.
 - Specificity is not part of the cascade check.
 
 ## Development

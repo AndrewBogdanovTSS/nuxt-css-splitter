@@ -2,7 +2,7 @@ import postcss from 'postcss'
 import type { AtRule, ChildNode, Container, Root } from 'postcss'
 
 import { findCascadeConflicts } from './cascade'
-import { collectLayerOrder, getLayerBlockName, getLayerGroup } from './layers'
+import { collectLayerOrder, getLayerBlockName, getLayerGroup, getLayerOrderHazard } from './layers'
 import { orderParts, partDependencies, splitCycles } from './order'
 import { getMediaStrategy, isMediaSelected, normalizeMediaQuery } from './media'
 import { getSizeLimit } from './options'
@@ -28,8 +28,6 @@ interface Context {
    * `undefined` when there is none, `null` when it is not selected for extraction.
    */
   media: string | null | undefined
-  /** Inside a conditional at-rule (affects the layer order of the stylesheet). */
-  conditional: boolean
 }
 
 interface Leaf {
@@ -132,12 +130,15 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
   const wantsLayers = options.layers.enabled && rootFeatures.layer
 
   const layerOrder = rootFeatures.layer ? collectLayerOrder(root) : []
+  // Layered content is only moved when the layer order can be declared at the top of the source.
+  const layerHazard = rootFeatures.layer ? getLayerOrderHazard(root) : undefined
+  if (layerHazard && (wantsLayers || wantsMedia))
+    warnings.push(`Layered content is not moved: ${layerHazard}.`)
 
   if (!wantsMedia && !wantsLayers)
     return { css: source, parts: [], layerOrder, warnings, conflicts: [] }
 
   const leaves: Leaf[] = []
-  const conditionalLayers = new Set<string>()
 
   const enters = (node: ChildNode, ctx: Context): Context => {
     if (node.type !== 'atrule')
@@ -151,9 +152,6 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
         ? null
         : ctx.layer ? `${ctx.layer}.${own}` : own
 
-      if (layer && ctx.conditional)
-        conditionalLayers.add(layer)
-
       return {
         ...ctx,
         layer,
@@ -166,12 +164,8 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
       return {
         ...ctx,
         media: isMediaSelected(query, options.media) ? query : null,
-        conditional: true,
       }
     }
-
-    if (CONDITIONAL_AT_RULES.has(name))
-      return { ...ctx, conditional: true }
 
     return ctx
   }
@@ -183,7 +177,7 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
     const f = features.get(node)
     if (!f)
       return false
-    if (f.anonymousLayer)
+    if (f.anonymousLayer || (layerHazard && f.layer))
       return true
     if (wantsMedia && f.media && ctx.media === undefined)
       return true
@@ -203,6 +197,9 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
 
       const nodeCtx = enters(node, ctx)
 
+      if (layerHazard && nodeCtx.layer !== undefined)
+        return
+
       if (mustDescend(node, nodeCtx)) {
         walk(node as Container, { ...nodeCtx, ancestors: [...ctx.ancestors, node as Container] })
         return
@@ -219,7 +216,7 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
     })
   }
 
-  walk(root, { ancestors: [], layer: undefined, media: undefined, conditional: false })
+  walk(root, { ancestors: [], layer: undefined, media: undefined })
 
   // Decide which parts are big enough, measuring the files they would be.
   const infos = new Map<string, PartInfo & { strategy: LoadStrategy }>()
@@ -297,14 +294,8 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
         (container as unknown as ChildNode).remove()
     })
 
-  if (movesLayeredContent && layerOrder.length > 0) {
+  if (movesLayeredContent && layerOrder.length > 0)
     prependLayerOrder(root, layerOrder)
-    const conditional = layerOrder.filter(l => conditionalLayers.has(l))
-    if (conditional.length > 0)
-      warnings.push(`Cascade layers first declared inside conditional rules: ${conditional.join(', ')}. Their order is now declared unconditionally.`)
-    if (rootFeatures.anonymousLayer)
-      warnings.push('The stylesheet has anonymous cascade layers: declaring the named layer order at the top may move named layers before them.')
-  }
 
   fixStatementSemicolons([root, ...touched])
 
