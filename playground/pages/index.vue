@@ -195,8 +195,9 @@ const print = () => window.print()
 /* A green glow behind the logo that slowly breathes. */
 .hero-glow {
   position: absolute;
-  /* Wider than tall: it spreads to the sides and fades out before the header. */
-  inset: -25% -45%;
+  /* Wider than tall, centered on the loose green piece: 36% right of the box center
+     (13% of the logo's shift plus 23% of the piece), 17% up. */
+  inset: -42% -81% -8% -9%;
   border-radius: 50%;
   /* Fades to a transparent green, not to `transparent`: no grey ring at the edge in the light theme. */
   background: radial-gradient(
