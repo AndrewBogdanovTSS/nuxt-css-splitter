@@ -5,9 +5,15 @@
 
 [compare changes](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/compare/v0.1.1...v0.2.0)
 
+### ⚠️ Breaking changes
+
+- The CSS of async chunks (pages, layouts, lazy components) is no longer split by default. Set `asyncChunks: true` to split it as before.
+- `minSize` defaults to 1024 bytes (was 100).
+
 ### 🚀 Enhancements
 
-- `awaitParts` option: hold client-side navigation until the new page's matching parts are loaded, on by default ([8b31bad](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/commit/8b31bad))
+- `asyncChunks` option: split the CSS of pages, layouts and lazy components too, off by default
+- `awaitParts` option: hold client-side navigation until the new page's matching parts are loaded, on by default, used with `asyncChunks: true` ([8b31bad](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/commit/8b31bad))
 
 ### 🩹 Fixes
 
