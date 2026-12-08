@@ -89,7 +89,7 @@ const print = () => window.print()
         </p>
         <div
           id="box"
-          class="mb-5 rounded-md bg-amber-100 p-3 text-amber-900 md:bg-sky-700 md:p-5 md:text-sky-100 2xl:bg-primary 2xl:p-8 2xl:text-on-primary print:bg-white print:text-black"
+          class="mb-5 rounded-lg border-2 border-amber-500 border-solid bg-amber-500/16 p-3 text-strong md:border-sky-500 md:bg-sky-500/16 md:p-5 2xl:border-primary 2xl:bg-primary/16 2xl:p-8 print:bg-white print:text-black"
         >
           <strong>Viewport: {{ width }}px ({{ width / 16 }}rem).</strong>
           Amber on phones, blue from <code>md:</code> (48rem), green from <code>2xl:</code> (96rem).
