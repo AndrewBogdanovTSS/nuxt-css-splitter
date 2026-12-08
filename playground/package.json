@@ -9,7 +9,9 @@
     "preview": "nuxt preview"
   },
   "dependencies": {
+    "@unocss/nuxt": "^66.13.1",
     "nuxt": "^4.7.1",
-    "nuxt-css-splitter": "workspace:*"
+    "nuxt-css-splitter": "workspace:*",
+    "unocss": "^66.13.1"
   }
 }
