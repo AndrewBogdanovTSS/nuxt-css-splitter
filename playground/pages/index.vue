@@ -23,7 +23,7 @@ const print = () => window.print()
         />
         <AppLogo
           variant="logo"
-          :size="384"
+          :size="192"
           class="hero-logo relative text-strong"
         />
       </div>
@@ -186,7 +186,7 @@ const print = () => window.print()
 
 <style scoped>
 .hero-logo {
-  width: min(384px, 72vw);
+  width: min(192px, 50vw);
   height: auto;
 }
 
