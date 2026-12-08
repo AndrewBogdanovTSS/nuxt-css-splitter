@@ -15,12 +15,18 @@ const print = () => window.print()
 
 <template>
   <div>
-    <section class="flex flex-col items-center gap-5 py-10 text-center">
-      <AppLogo
-        variant="logo"
-        :size="128"
-        class="text-strong"
-      />
+    <section class="flex flex-col items-center gap-5 pb-10 pt-16 text-center">
+      <div class="relative grid place-items-center">
+        <div
+          class="hero-glow"
+          aria-hidden="true"
+        />
+        <AppLogo
+          variant="logo"
+          :size="128"
+          class="relative text-strong"
+        />
+      </div>
       <span class="rounded-full border border-line px-3 py-0.5 text-[13px] text-dim font-medium">Nuxt 4 · Media queries · Cascade layers</span>
       <h1 class="max-w-[760px] text-[clamp(36px,6vw,60px)] leading-[1.1] tracking-[-0.02em]">
         Ship only the CSS<br><span class="text-primary">the screen needs</span>
@@ -177,3 +183,25 @@ const print = () => window.print()
     </main>
   </div>
 </template>
+
+<style scoped>
+/* A green glow behind the logo that slowly breathes. */
+.hero-glow {
+  position: absolute;
+  inset: -60%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--primary) 40%, transparent), transparent 75%);
+  filter: blur(20px);
+  pointer-events: none;
+  animation: hero-glow 6s ease-in-out infinite;
+}
+
+@keyframes hero-glow {
+  0%, 100% { opacity: 0.5; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.08); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-glow { animation: none; opacity: 0.8; }
+}
+</style>
