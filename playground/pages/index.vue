@@ -85,7 +85,7 @@ const print = () => window.print()
         <p class="section-text">
           Each <code>@media</code> block of the app CSS moves to a file of its own, inserted when <code>matchMedia</code>
           matches, on resize and rotation too. A phone never downloads the desktop rules. This page uses
-          UnoCSS, and a <code>safelist</code> adds a hundred utilities with every breakpoint variant, as a big app would have.
+          <a href="https://unocss.dev/">UnoCSS</a>, and a <code>safelist</code> adds a hundred utilities with every breakpoint variant, as a big app would have.
         </p>
         <div
           id="box"
