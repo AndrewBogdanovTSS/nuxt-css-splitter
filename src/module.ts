@@ -63,7 +63,7 @@ export default defineNuxtModule<ModuleOptions>({
     name: 'nuxt-css-splitter',
     configKey: 'cssSplitter',
     compatibility: {
-      nuxt: '>=4.0.0',
+      nuxt: '>=3.17.0',
     },
   },
   defaults: {

@@ -1,5 +1,6 @@
 packages:
   - playground
+  - test/fixtures/nuxt3
 
 allowBuilds:
   esbuild: true

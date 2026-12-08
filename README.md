@@ -4,7 +4,7 @@
 [![License][license-src]][license-href]
 [![Nuxt][nuxt-src]][nuxt-href]
 
-Nuxt 4 module that splits the CSS of your production build by **media queries** and **cascade layers** (`@layer`) into dedicated files, and loads them only when they are needed.
+Nuxt module (Nuxt 4 and Nuxt 3.17+) that splits the CSS of your production build by **media queries** and **cascade layers** (`@layer`) into dedicated files, and loads them only when they are needed.
 
 [Live playground](https://andrewbogdanovtss.github.io/nuxt-css-splitter/): resize the window and watch the stylesheets load.
 
@@ -273,7 +273,7 @@ pnpm build:loader    # after changing src/client/loader.ts
 
 ## Credits
 
-The idea of extracting media queries into files loaded on demand comes from [css-media-splitter](https://github.com/levchak0910/css-media-splitter) by Levcsák Sándor and [postcss-extract-media-query](https://github.com/SassNinja/postcss-extract-media-query). This module is a new implementation for Nuxt 4.
+The idea of extracting media queries into files loaded on demand comes from [css-media-splitter](https://github.com/levchak0910/css-media-splitter) by Levcsák Sándor and [postcss-extract-media-query](https://github.com/SassNinja/postcss-extract-media-query). This module is a new implementation for Nuxt.
 
 ## License
 
