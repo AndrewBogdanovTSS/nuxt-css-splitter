@@ -10,6 +10,7 @@ export default defineNuxtConfig({
     plugins: [tailwindcss()],
   },
   cssSplitter: {
+    minSize: 0,
     report: false,
     cascadeCheck: 'error',
     layers: true,

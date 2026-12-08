@@ -1,6 +1,6 @@
 import type { LayerSplitOptions, MediaSplitOptions, PartInfo, SizeLimit, SizeUnit, SplitOptions } from './types'
 
-export const DEFAULT_MIN_SIZE = 100
+export const DEFAULT_MIN_SIZE = 1024
 
 export function getDefaultMediaOptions(): MediaSplitOptions {
   return {
@@ -27,7 +27,8 @@ export interface UserSplitOptions {
   /**
    * Parts smaller than this stay in the source file (or are merged, see `media.mergeSmall`).
    * `media.minSize` / `layers.minSize` override the number for their parts.
-   * @default 100
+   * Measured on the minified part file, in `sizeUnit`.
+   * @default 1024
    */
   minSize?: SizeLimit
   /**

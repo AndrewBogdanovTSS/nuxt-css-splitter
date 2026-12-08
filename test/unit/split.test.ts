@@ -380,7 +380,7 @@ describe('size limits', () => {
     expect(getSizeLimit('minSize', { layer: 'base' }, options)).toBe(500)
     expect(getSizeLimit('maxSize', { media: 'print' }, options)).toBe(1000)
     expect(getSizeLimit('maxSize', { layer: 'base' }, options)).toBe(Number.POSITIVE_INFINITY)
-    expect(getSizeLimit('minSize', {}, resolveSplitOptions({ minSize: () => undefined }))).toBe(100)
+    expect(getSizeLimit('minSize', {}, resolveSplitOptions({ minSize: () => undefined }))).toBe(1024)
   })
 
   it('applies media and layer minSize separately', () => {

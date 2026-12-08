@@ -1,6 +1,48 @@
 # Changelog
 
 
+## v0.2.0
+
+[compare changes](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/compare/v0.1.1...v0.2.0)
+
+### ⚠️ Breaking changes
+
+- The CSS of async chunks (pages, layouts, lazy components) is no longer split by default. Set `asyncChunks: true` to split it as before.
+- `minSize` defaults to 1024 bytes (was 100).
+
+### 🚀 Enhancements
+
+- `asyncChunks` option: split the CSS of pages, layouts and lazy components too, off by default
+- `awaitParts` option: hold client-side navigation until the new page's matching parts are loaded, on by default, used with `asyncChunks: true` ([8b31bad](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/commit/8b31bad))
+
+### 🩹 Fixes
+
+- Extract small parts that override extracted parts ([3207721](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/commit/3207721))
+- Cut interleaved parts into segments that keep the source order ([526186f](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/commit/526186f))
+- Keep the cascade position, media and lifecycle of every source's parts ([8b31bad](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/commit/8b31bad))
+- Move no layered content when the layer order can not be declared ([9ace996](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/commit/9ace996))
+- Give nested layers the group of their most specific selector ([bd8b198](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/commit/bd8b198))
+
+### 📖 Documentation
+
+- Keep media parts out of a service worker precache ([5c3cb4f](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/commit/5c3cb4f))
+
+### 🏡 Chore
+
+- Drop AI author from changelog contributors ([1498080](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/commit/1498080))
+
+### ✅ Tests
+
+- Build e2e fixtures without sourcemaps and server minification ([c34bcef](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/commit/c34bcef))
+
+### 🤖 CI
+
+- Deploy the playground to GitHub Pages ([de3573a](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/commit/de3573a))
+
+### ❤️ Contributors
+
+- AndrewBogdanovTSS <andrewbogdanov@ukr.net>
+
 ## v0.1.1
 
 [compare changes](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/compare/v0.1.0...v0.1.1)

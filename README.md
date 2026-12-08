@@ -13,21 +13,22 @@ Nuxt 4 module that splits the CSS of your production build by **media queries** 
 - 🔀 **Layer × media**: `@layer utilities { @media (min-width: 48rem) { … } }` is split by both.
 - ⚙️ **Load strategies**: `js` (on `matchMedia`), `link` (native `media` attribute), `blocking`, `async`, `idle`.
 - 🛡️ **Safe**: wrappers (`@layer`, `@supports`, nesting) are kept, the layer order is preserved, and a cascade check warns when moving a rule changes which declaration wins.
+- 🎯 **Global CSS first**: by default only the CSS loaded with the app (global CSS, Tailwind CSS, UnoCSS) is split, the CSS of pages and lazy components can be split too (`asyncChunks`).
 - 🚀 **SSR, prerender, `nuxt generate`, `ssr: false`**, `baseURL` and `cdnURL`, client-side navigation (lazily loaded CSS).
 
 ## How it works
 
-1. During `nuxt build`, a client-only Vite plugin rewrites the CSS assets right before they are written (`generateBundle`): matching `@media` / `@layer` blocks move to new files next to the source, and a manifest records which parts belong to which source file.
+1. During `nuxt build`, a client-only Vite plugin rewrites the CSS assets of the app entry (and, with `asyncChunks: true`, of pages, layouts and lazy components) right before they are written (`generateBundle`): matching `@media` / `@layer` blocks move to new files next to the source, and a manifest records which parts belong to which source file.
 2. Nitro copies the final files and serves them as usual (no post-processing of `.output`).
 3. A Nitro plugin (`render:html`) renders the parts that are loaded by `<link>` (`link` / `blocking` strategies) right after their source stylesheet, and inlines a small loader (~2.9 kB) before the first stylesheet.
-4. The loader watches `<link rel="stylesheet">` tags (including the ones Vite adds when a lazy page is loaded) and inserts the remaining parts right after their source, when their media query matches.
+4. The loader watches `<link rel="stylesheet">` tags (including the ones Vite adds when a lazy page is loaded, with `asyncChunks: true`) and inserts the remaining parts right after their source, when their media query matches.
 
 Every part is inserted right after its source stylesheet, so the order between CSS files of the page is the same as before. More precisely:
 
 - Each source gets its own part links. When two sources share a part file (equal layers), it is linked after both: the browser downloads it once, and both positions in the cascade are kept.
 - Parts get the `media`, `rel` and `title` of their source: the parts of `<link media="print">` only apply to print.
 - When a source link is removed, its parts are removed too, and their pending media listeners are dropped.
-- On client-side navigation, the new page is shown once its parts whose media matches are loaded, the same way Vite waits for the page's own CSS (`awaitParts`). A part that fails to load is logged and does not block the navigation.
+- With `asyncChunks: true`, on client-side navigation the new page is shown once its parts whose media matches are loaded, the same way Vite waits for the page's own CSS (`awaitParts`). A part that fails to load is logged and does not block the navigation.
 
 ### Order of parts
 
@@ -62,7 +63,7 @@ export default defineNuxtConfig({
 })
 ```
 
-With the defaults, media queries are split and loaded with `matchMedia` (`print` uses a native `<link media="print">`), cascade layers are not split.
+With the defaults, media queries of the CSS loaded with the app are split and loaded with `matchMedia` (`print` uses a native `<link media="print">`), cascade layers are not split, and the CSS of pages and lazy components is left as it is (see [Async chunks](#async-chunks)).
 
 > The module only works in production builds (`nuxt build`, `nuxt generate`). Nothing is split in `nuxt dev`.
 
@@ -73,7 +74,7 @@ export default defineNuxtConfig({
   modules: ['nuxt-css-splitter'],
   cssSplitter: {
     // Parts smaller than this stay in the source file (see "Size limits").
-    minSize: 100,
+    minSize: 1024,
     // Parts bigger than this are split into several files. Off by default.
     maxSize: Infinity,
     // 'bytes' (UTF-8 bytes of the part file) | 'gzip'
@@ -111,7 +112,9 @@ export default defineNuxtConfig({
 
     // 'warn' | 'error' | false
     cascadeCheck: 'warn',
-    // Hold client-side navigation until the new page's matching parts are loaded.
+    // Also split the CSS of pages, layouts and lazy components (see "Async chunks").
+    asyncChunks: false,
+    // With asyncChunks: hold client-side navigation until the new page's matching parts are loaded.
     awaitParts: true,
     // Turn off Nuxt `features.inlineStyles`, so page CSS is linked (and can be split).
     disableInlineStyles: true,
@@ -133,9 +136,25 @@ export default defineNuxtConfig({
 | `async` | Inserted by the loader right away, does not block rendering. | Non-critical layers (may cause a flash of unstyled content). |
 | `idle` | Inserted by the loader in `requestIdleCallback`. | Animations, widgets below the fold. |
 
+## Async chunks
+
+Nuxt loads pages, layouts and lazy components (`<LazyFoo>`, `defineAsyncComponent`) on demand, and Vite gives each of them its own CSS file. By default (`asyncChunks: false`) these files are left as they are, and only the CSS that is loaded with the app is split: global CSS (`css: [...]`), Tailwind CSS, UnoCSS, the styles of `app.vue` and of the components it imports.
+
+The CSS of a page is usually small: its parts would save a few hundred bytes and cost extra requests on every navigation. Set `asyncChunks: true` when your pages or lazy components carry big media queries or layers:
+
+```ts
+cssSplitter: {
+  asyncChunks: true,
+}
+```
+
+Then the loader adds the parts of a lazily loaded file right after it, and client-side navigation waits for the ones whose media matches (`awaitParts: false` turns that off). The CSS of the page a visitor lands on is split as well, as it is rendered by the server.
+
+The build report says how many async CSS files were left as they are.
+
 ## Size limits
 
-Sizes are measured on the file a part would become (wrappers such as `@media`, `@layer`, `@supports` included), in UTF-8 bytes, or in gzip bytes with `sizeUnit: 'gzip'`. They are measured after Vite has minified the CSS.
+Sizes are measured on the file a part would become (wrappers such as `@media`, `@layer`, `@supports` included), in UTF-8 bytes, or in gzip bytes with `sizeUnit: 'gzip'`. They are measured after Vite has minified the CSS. The default `minSize` is 1024 bytes.
 
 ### `minSize`
 
@@ -145,8 +164,8 @@ A part that stays in the source is loaded before every extracted part. So when a
 
 ```ts
 cssSplitter: {
-  minSize: 1024,
-  media: { minSize: 2048 }, // media parts
+  minSize: 2048,
+  media: { minSize: 4096 }, // media parts
   layers: { minSize: 0 }, // layer parts and layer × media parts
 }
 ```

@@ -49,8 +49,16 @@ export interface ModuleOptions extends UserSplitOptions {
    */
   cascadeCheck?: 'warn' | 'error' | false
   /**
+   * Split the CSS of chunks loaded on demand too: pages, layouts, lazy components.
+   * By default only the CSS loaded with the app (global CSS, Tailwind CSS, UnoCSS) is split:
+   * the CSS of a page is usually small, and its parts would cost extra requests on navigation.
+   * @default false
+   */
+  asyncChunks?: boolean
+  /**
    * Hold client-side navigation until the parts of the new page whose media matches are loaded,
    * as Vite does for the page's own CSS. A part that fails to load is logged and does not block.
+   * Only used with `asyncChunks: true`: otherwise a navigation brings no new parts.
    * @default true
    */
   awaitParts?: boolean
@@ -71,6 +79,7 @@ export default defineNuxtModule<ModuleOptions>({
     disableInlineStyles: true,
     report: true,
     cascadeCheck: 'warn',
+    asyncChunks: false,
     awaitParts: true,
   },
   setup(options, nuxt) {
@@ -100,10 +109,13 @@ export default defineNuxtModule<ModuleOptions>({
     addVitePlugin(() => cssSplitterVitePlugin({
       ...splitOptions,
       assetsDir,
-      onResult(result) {
+      asyncChunks: !!options.asyncChunks,
+      onResult(result, skipped) {
         manifest = result.manifest
         if (options.report && result.report.length > 0)
           logger.info(`CSS split:\n${formatReport(result.report)}`)
+        if (options.report && skipped.length > 0)
+          logger.info(`CSS of ${skipped.length} async chunk(s) (pages, layouts, lazy components) is not split, set \`cssSplitter.asyncChunks: true\` to split it.`)
 
         const conflicts = result.report.flatMap(file => file.conflicts.map(c => `${file.file}: ${c}`))
         if (conflicts.length > 0) {
@@ -126,7 +138,7 @@ export default defineNuxtModule<ModuleOptions>({
     })
 
     addServerPlugin(resolver.resolve('./runtime/server/plugin'))
-    if (options.awaitParts !== false)
+    if (options.asyncChunks && options.awaitParts !== false)
       addPlugin({ src: resolver.resolve('./runtime/plugin.client'), mode: 'client' })
   },
 })

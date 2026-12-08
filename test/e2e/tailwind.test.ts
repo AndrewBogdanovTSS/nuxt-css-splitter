@@ -4,7 +4,7 @@ import { join } from 'pathe'
 import { describe, expect, it } from 'vitest'
 import { createPage, setup } from '@nuxt/test-utils/e2e'
 
-import { VIEWPORTS } from './utils/browser'
+import { getBackground, VIEWPORTS } from './utils/browser'
 import { getPublicDir } from './utils/context'
 
 describe('tailwind v4: layers + media', async () => {
@@ -25,6 +25,19 @@ describe('tailwind v4: layers + media', async () => {
     const css = await readFile(join(dir, entry), 'utf8')
     expect(css).toMatch(/^@layer (properties, ?)?theme, ?base, ?components, ?utilities;/)
     expect(css).not.toMatch(/@layer (theme|base)\s*\{/)
+  })
+
+  it('leaves the CSS of async chunks as it is by default', async () => {
+    const dir = join(getPublicDir(), '_nuxt')
+    const files = await readdir(dir)
+    const panel = files.filter(f => f.startsWith('AsyncPanel.'))
+    expect(panel).toHaveLength(1)
+    const css = await readFile(join(dir, panel[0]!), 'utf8')
+    expect(css).toMatch(/@media/)
+
+    const page = await createPage('/', { viewport: VIEWPORTS.medium })
+    await expect.poll(() => getBackground(page, '.async-panel')).toBe('rgb(0, 128, 0)')
+    await page.close()
   })
 
   const expected = {
