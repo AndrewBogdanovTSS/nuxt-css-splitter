@@ -19,10 +19,15 @@ Nuxt 4 module that splits the CSS of your production build by **media queries** 
 
 1. During `nuxt build`, a client-only Vite plugin rewrites the CSS assets right before they are written (`generateBundle`): matching `@media` / `@layer` blocks move to new files next to the source, and a manifest records which parts belong to which source file.
 2. Nitro copies the final files and serves them as usual (no post-processing of `.output`).
-3. A Nitro plugin (`render:html`) renders the parts that are loaded by `<link>` (`link` / `blocking` strategies) right after their source stylesheet, and inlines a small loader (~1.8 kB) before the first stylesheet.
+3. A Nitro plugin (`render:html`) renders the parts that are loaded by `<link>` (`link` / `blocking` strategies) right after their source stylesheet, and inlines a small loader (~2.9 kB) before the first stylesheet.
 4. The loader watches `<link rel="stylesheet">` tags (including the ones Vite adds when a lazy page is loaded) and inserts the remaining parts right after their source, when their media query matches.
 
-Every part is inserted right after its source stylesheet, so the order between CSS files of the page is the same as before.
+Every part is inserted right after its source stylesheet, so the order between CSS files of the page is the same as before. More precisely:
+
+- Each source gets its own part links. When two sources share a part file (equal layers), it is linked after both: the browser downloads it once, and both positions in the cascade are kept.
+- Parts get the `media`, `rel` and `title` of their source: the parts of `<link media="print">` only apply to print.
+- When a source link is removed, its parts are removed too, and their pending media listeners are dropped.
+- On client-side navigation, the new page is shown once its parts whose media matches are loaded, the same way Vite waits for the page's own CSS (`awaitParts`). A part that fails to load is logged and does not block the navigation.
 
 ### Order of parts
 
@@ -106,6 +111,8 @@ export default defineNuxtConfig({
 
     // 'warn' | 'error' | false
     cascadeCheck: 'warn',
+    // Hold client-side navigation until the new page's matching parts are loaded.
+    awaitParts: true,
     // Turn off Nuxt `features.inlineStyles`, so page CSS is linked (and can be split).
     disableInlineStyles: true,
     // Print what was split after the client build.

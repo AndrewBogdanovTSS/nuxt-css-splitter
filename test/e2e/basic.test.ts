@@ -2,7 +2,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { join } from 'pathe'
 import { describe, expect, it } from 'vitest'
-import { $fetch, createPage, setup } from '@nuxt/test-utils/e2e'
+import { $fetch, createPage, setup, url } from '@nuxt/test-utils/e2e'
 
 import { getPublicDir } from './utils/context'
 import { BOX_COLORS, VIEWPORTS, getBackground, getSplitLinks } from './utils/browser'
@@ -67,6 +67,77 @@ describe('basic: media queries', async () => {
     await page.click('#to-lazy')
     await page.waitForSelector('.lazy')
     await expect.poll(() => getBackground(page, '.lazy')).toBe('rgb(0, 128, 0)')
+    await page.close()
+  })
+
+  it('holds client-side navigation until the matching media files are loaded', async () => {
+    const page = await createPage(undefined, { viewport: VIEWPORTS.medium })
+    let release!: () => void
+    let requested!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const isRequested = new Promise<void>((resolve) => {
+      requested = resolve
+    })
+    await page.route(/\/lazy\.w-gte-1000px\.\w{8}\.css$/, async (route) => {
+      requested()
+      await held
+      await route.continue()
+    })
+    // Routed before the page loads: `<NuxtLink>` may prefetch the page (and its CSS) right after hydration.
+    await page.goto(url('/'), { waitUntil: 'hydration' })
+    await page.click('#to-lazy')
+    await isRequested
+    await page.waitForTimeout(300)
+    const shown = await page.$('.lazy')
+    release()
+    expect(shown).toBeNull()
+    await page.waitForSelector('.lazy')
+    expect(await getBackground(page, '.lazy')).toBe('rgb(0, 128, 0)')
+    await page.close()
+  })
+
+  it('does not hold navigation for media files that do not match', async () => {
+    const page = await createPage('/', { viewport: VIEWPORTS.small })
+    await page.click('#to-lazy')
+    await page.waitForSelector('.lazy')
+    expect(await getBackground(page, '.lazy')).toBe('rgb(245, 222, 179)')
+    expect((await getSplitLinks(page)).filter(l => l.includes('/lazy.'))).toEqual([])
+    await page.close()
+  })
+
+  it('drops the parts and media listeners of a removed source', async () => {
+    const page = await createPage('/', { viewport: VIEWPORTS.small })
+    const errors: string[] = []
+    page.on('pageerror', error => errors.push(error.message))
+    await page.$eval('link[rel=stylesheet][href*="/box."]:not([data-css-splitter])', link => link.remove())
+    await page.setViewportSize(VIEWPORTS.large)
+    await page.waitForTimeout(300)
+    expect(errors).toEqual([])
+    expect((await getSplitLinks(page)).filter(l => l.includes('/box.w-gte-'))).toEqual([])
+    await page.close()
+  })
+
+  it('gives the parts the media of their source', async () => {
+    const page = await createPage('/', { viewport: VIEWPORTS.large })
+    await expect.poll(() => getBackground(page, '.box')).toBe(BOX_COLORS.large)
+    // The same source, loaded for print only: its parts must not apply on screen.
+    const media = await page.evaluate(async () => {
+      const source = document.querySelector<HTMLLinkElement>('link[rel=stylesheet][href*="/box."]:not([data-css-splitter])')!
+      const copy = document.createElement('link')
+      copy.rel = 'stylesheet'
+      copy.media = 'print'
+      copy.href = source.getAttribute('href')!
+      document.head.append(copy)
+      await new Promise(resolve => setTimeout(resolve, 100))
+      const parts: string[] = []
+      for (let next = copy.nextElementSibling; next?.hasAttribute('data-css-splitter'); next = next.nextElementSibling)
+        parts.push(next.getAttribute('media') ?? '')
+      return parts
+    })
+    expect(media.length).toBeGreaterThan(0)
+    expect(media.every(m => m.startsWith('print'))).toBe(true)
     await page.close()
   })
 
