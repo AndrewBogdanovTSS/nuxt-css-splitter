@@ -210,6 +210,16 @@ describe('splitCss: cascade layers', () => {
     expect(reset.css).toBe('@layer base, base.reset, base.typography;@layer base{.a{color:red}}@layer base.typography{h1{font-size:2em}}')
   })
 
+  it('gives a sublayer the group of its most specific selector', () => {
+    const css = '@layer base{@layer reset{*{margin:0}}.a{color:red}}@layer base.typography{h1{font-size:2em}}'
+    const r = split(css, { layers: { split: { base: ['base'], reset: ['base.reset'] }, strategies: { reset: 'idle' } } })
+    expect(r.parts.map(p => [p.key, p.strategy, p.css])).toEqual([
+      ['reset|', 'idle', '@layer base{@layer reset{*{margin:0}}}'],
+      ['base|', 'blocking', '@layer base{.a{color:red}}@layer base.typography{h1{font-size:2em}}'],
+    ])
+    expect(r.css).toBe('@layer base, base.reset, base.typography;')
+  })
+
   it('collects layers declared by @import', () => {
     const r = split('@import url(a.css) layer(vendor);@layer app{.a{color:red}}', { layers: true })
     expect(r.layerOrder).toEqual(['vendor', 'app'])

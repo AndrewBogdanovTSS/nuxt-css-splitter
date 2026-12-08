@@ -203,6 +203,8 @@ With `layers: true` this becomes:
 
 File names of the parts only depend on their own content, so `layer.base.*.css` keeps its URL (and its browser cache) when you change a component.
 
+Nested layers go to the group of the most specific selector: with `split: { base: ['base'], reset: ['base.reset'] }`, `@layer base { @layer reset { … } }` goes to `layer.reset.*.css` and the rest of `base` to `layer.base.*.css`.
+
 ### The layer order is preserved
 
 The order of cascade layers is the order in which their names first appear. Moving `@layer base { … }` to a file loaded after the source could change it. So whenever layered content is moved, the module declares the full layer order at the top of the source (`@layer theme, base, components, utilities;`), and the order no longer depends on which file loads first.

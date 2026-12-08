@@ -155,7 +155,8 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
       return {
         ...ctx,
         layer,
-        layerGroup: ctx.layerGroup ?? (layer ? getLayerGroup(layer, options.layers) : undefined),
+        // The most specific selector wins: `base.reset` can have another group than `base`.
+        layerGroup: layer ? getLayerGroup(layer, options.layers) : ctx.layerGroup,
       }
     }
 
@@ -183,8 +184,24 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
       return true
     if (wantsLayers && f.layer && ctx.layerGroup === undefined)
       return true
+    if (wantsLayers && f.layer && ctx.layer && groupChanges(node as Container, ctx.layer, ctx.layerGroup!))
+      return true
     return false
   }
+
+  /** Whether a layer nested in `container` (inside the layer `layer`) belongs to another group than `group`. */
+  const groupChanges = (container: Container, layer: string, group: string): boolean => container.some((child) => {
+    if (child.type !== 'atrule' && child.type !== 'rule')
+      return false
+    if (isLayerBlock(child)) {
+      const own = getLayerBlockName(child)
+      if (own === null)
+        return false
+      const full = `${layer}.${own}`
+      return getLayerGroup(full, options.layers) !== group || groupChanges(child, full, group)
+    }
+    return !!child.nodes && groupChanges(child, layer, group)
+  })
 
   const walk = (container: Container, ctx: Context) => {
     container.each((node) => {
