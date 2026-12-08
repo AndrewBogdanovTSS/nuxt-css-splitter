@@ -10,6 +10,7 @@ export default createConfigForNuxt({
     src: [
       './playground',
       './test/fixtures/basic',
+      './test/fixtures/devtools',
       './test/fixtures/layers',
       './test/fixtures/sizes',
       './test/fixtures/spa',

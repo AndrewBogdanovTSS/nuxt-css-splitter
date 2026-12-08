@@ -7,7 +7,7 @@ import { orderParts, partDependencies, splitCycles } from './order'
 import { getMediaStrategy, isMediaSelected, normalizeMediaQuery } from './media'
 import { getSizeLimit } from './options'
 import { byteLength, measureSize } from './size'
-import type { LoadStrategy, PartInfo, SizeUnit, SplitOptions, SplitPart, SplitResult } from './types'
+import type { KeptPart, LoadStrategy, PartInfo, SizeUnit, SplitOptions, SplitPart, SplitResult } from './types'
 
 const BASE_KEY = '|'
 const CONDITIONAL_AT_RULES = new Set(['media', 'supports', 'container', 'scope', 'when', 'else'])
@@ -136,7 +136,7 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
     warnings.push(`Layered content is not moved: ${layerHazard}.`)
 
   if (!wantsMedia && !wantsLayers)
-    return { css: source, parts: [], layerOrder, warnings, conflicts: [] }
+    return { css: source, parts: [], layerOrder, warnings, conflicts: [], kept: [] }
 
   const leaves: Leaf[] = []
 
@@ -251,13 +251,19 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
   const builtCss = new Map<string, string>()
   const extracted = new Set<string>()
   const small: string[] = []
+  const smallSizes = new Map<string, { size: number, minSize: number }>()
   for (const [key, list] of leavesByKey) {
     const css = buildPart(list).toString().trim()
     builtCss.set(key, css)
-    if (measureSize(css, options.sizeUnit) >= getSizeLimit('minSize', publicInfo(infos.get(key)!), options))
+    const size = measureSize(css, options.sizeUnit)
+    const minSize = getSizeLimit('minSize', publicInfo(infos.get(key)!), options)
+    if (size >= minSize) {
       extracted.add(key)
-    else
+    }
+    else {
       small.push(key)
+      smallSizes.set(key, { size, minSize })
+    }
   }
 
   if (options.media.mergeSmall)
@@ -265,8 +271,16 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
 
   extractOverriddenParts()
 
+  // Small parts that were neither merged nor extracted to keep the cascade.
+  const kept: KeptPart[] = small
+    .filter(key => !extracted.has(key) && leavesByKey.get(key)![0]!.key === key)
+    .map((key) => {
+      const { strategy, layer, media } = infos.get(key)!
+      return { ...(layer ? { layer } : {}), ...(media ? { media } : {}), strategy, ...smallSizes.get(key)! }
+    })
+
   if (extracted.size === 0)
-    return { css: source, parts: [], layerOrder, warnings, conflicts: [] }
+    return { css: source, parts: [], layerOrder, warnings, conflicts: [], kept }
 
   const movedLeaves = leaves.filter(leaf => extracted.has(leaf.key))
   const segments = splitCycles(movedLeaves)
@@ -332,7 +346,7 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
     }))
   }
 
-  return { css: root.toString(), parts, layerOrder, warnings: [...new Set(warnings)], conflicts }
+  return { css: root.toString(), parts, layerOrder, warnings: [...new Set(warnings)], conflicts, kept }
 
   /**
    * Merges small media parts of the same layer group and load strategy into one part,

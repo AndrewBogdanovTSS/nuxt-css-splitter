@@ -1,0 +1,15 @@
+@layer reset, components;
+
+@layer reset {
+  *, *::before, *::after { box-sizing: border-box; }
+}
+
+@layer components {
+  .card { padding: 8px; border: 1px solid #ddd; border-radius: 4px; background: #fff; color: #222; }
+  @media (min-width: 768px) {
+    .card { padding: 24px; border-radius: 8px; box-shadow: 0 1px 2px rgb(0 0 0 / 10%), 0 4px 12px rgb(0 0 0 / 8%); }
+  }
+}
+
+/* Small: kept in the source file (minSize: 100). */
+@media print { .card { border: 0; } }

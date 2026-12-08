@@ -1,7 +1,8 @@
 export default defineNuxtConfig({
   // `./build/css-stats` comes after nuxt-css-splitter: it lists the CSS files once they are split.
   modules: ['@unocss/nuxt', 'nuxt-css-splitter', './build/css-stats'],
-  devtools: { enabled: false },
+  // In `nuxt dev`, the CSS Splitter tab of DevTools previews the split.
+  devtools: { enabled: true },
   app: {
     // Set by the GitHub Pages workflow, which serves the playground under /<repo>/.
     baseURL: process.env.PLAYGROUND_BASE_URL || '/',

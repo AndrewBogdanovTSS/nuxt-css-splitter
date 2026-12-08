@@ -129,6 +129,20 @@ export interface SplitResult {
   warnings: string[]
   /** Declarations whose winner changes because of the split. */
   conflicts: CascadeConflict[]
+  /** Parts that could be extracted but stay in the source because they are smaller than `minSize`. */
+  kept: KeptPart[]
+}
+
+/** A part left in its source file because it is smaller than its `minSize`. */
+export interface KeptPart {
+  layer?: string
+  media?: string
+  /** Strategy the part would have been loaded with. */
+  strategy: LoadStrategy
+  /** Size of the part file it would have been, in `sizeUnit`. */
+  size: number
+  /** The `minSize` it was compared with, in `sizeUnit`. */
+  minSize: number
 }
 
 /** One split file as it is described in the manifest. */

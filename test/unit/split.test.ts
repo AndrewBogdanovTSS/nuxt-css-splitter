@@ -43,6 +43,23 @@ describe('splitCss: media', () => {
     expect(r.parts.map(p => p.media)).toEqual(['(min-width: 2000px)'])
   })
 
+  it('lists the parts kept because of minSize', () => {
+    const css = '.a{color:red}@media (min-width:1000px){.a{color:blue}}@media print{.a{color:black;background:white;border:1px solid red;padding:20px;margin:0 auto}}'
+    const r = splitCss(css, resolveSplitOptions({ minSize: 60 }))
+    expect(r.parts.map(p => p.media)).toEqual(['print'])
+    expect(r.kept).toEqual([{ media: '(min-width: 1000px)', strategy: 'js', size: 41, minSize: 60 }])
+  })
+
+  it('does not list small parts that are merged or extracted to keep the cascade', () => {
+    const merged = splitCss('@media (min-width:1000px){.a{color:blue}}@media (min-width:2000px){.b{color:blue}}', resolveSplitOptions({ minSize: 60, media: { mergeSmall: true } }))
+    expect(merged.parts).toHaveLength(1)
+    expect(merged.kept).toEqual([])
+
+    const nothing = splitCss('@media (min-width:1000px){.a{color:blue}}', resolveSplitOptions({ minSize: 1000 }))
+    expect(nothing.parts).toEqual([])
+    expect(nothing.kept).toHaveLength(1)
+  })
+
   it('keeps the @supports wrapper of a nested media query', () => {
     const r = split('@supports (display:grid){.a{display:grid}@media (min-width:1000px){.a{gap:10px}}}')
     expect(r.css).toBe('@supports (display:grid){.a{display:grid}}')
