@@ -1,8 +1,0 @@
-{
-  "private": true,
-  "name": "nuxt3-fixture",
-  "type": "module",
-  "devDependencies": {
-    "nuxt": "~3.17.7"
-  }
-}
