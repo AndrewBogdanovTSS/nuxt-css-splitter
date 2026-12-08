@@ -44,7 +44,7 @@ onMounted(() => {
         class="inline-flex items-center gap-2 text-lg text-strong font-medium font-heading hover:no-underline"
       >
         <AppLogo :size="28" />
-        nuxt-css-splitter
+        <span>nuxt-css-<span class="text-primary">splitter</span></span>
       </NuxtLink>
       <nav class="ml-auto flex gap-3 text-sm font-medium md:gap-5">
         <a
@@ -71,12 +71,15 @@ onMounted(() => {
     </div>
   </header>
 
-  <div class="mx-auto max-w-5xl px-4">
-    <NuxtPage />
+  <!-- `clip`, not `hidden`: the hero glow can't widen the page on phones, and nothing becomes a scroll container. -->
+  <div class="overflow-x-clip">
+    <div class="mx-auto max-w-5xl px-4">
+      <NuxtPage />
 
-    <footer class="border-t border-line pb-12 pt-6 text-center text-sm text-dim">
-      Sizes are the uncompressed CSS of this build, listed by the playground in <code>css-stats.json</code>.
-      Read the <a href="https://github.com/AndrewBogdanovTSS/nuxt-css-splitter#readme">README</a> for every option.
-    </footer>
+      <footer class="border-t border-line pb-12 pt-6 text-center text-sm text-dim">
+        Sizes are the uncompressed CSS of this build, listed by the playground in <code>css-stats.json</code>.
+        Read the <a href="https://github.com/AndrewBogdanovTSS/nuxt-css-splitter#readme">README</a> for every option.
+      </footer>
+    </div>
   </div>
 </template>

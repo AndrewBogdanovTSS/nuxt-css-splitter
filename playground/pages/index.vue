@@ -23,8 +23,8 @@ const print = () => window.print()
         />
         <AppLogo
           variant="logo"
-          :size="128"
-          class="relative text-strong"
+          :size="384"
+          class="hero-logo relative text-strong"
         />
       </div>
       <span class="rounded-full border border-line px-3 py-0.5 text-[13px] text-dim font-medium">Nuxt 4 · Media queries · Cascade layers</span>
@@ -89,7 +89,7 @@ const print = () => window.print()
         </p>
         <div
           id="box"
-          class="mb-5 rounded-md bg-amber-100 p-3 text-amber-900 md:bg-sky-700 md:p-5 md:text-sky-100 2xl:bg-emerald-700 2xl:p-8 2xl:text-white print:bg-white print:text-black"
+          class="mb-5 rounded-md bg-amber-100 p-3 text-amber-900 md:bg-sky-700 md:p-5 md:text-sky-100 2xl:bg-primary 2xl:p-8 2xl:text-on-primary print:bg-white print:text-black"
         >
           <strong>Viewport: {{ width }}px ({{ width / 16 }}rem).</strong>
           Amber on phones, blue from <code>md:</code> (48rem), green from <code>2xl:</code> (96rem).
@@ -185,15 +185,27 @@ const print = () => window.print()
 </template>
 
 <style scoped>
+.hero-logo {
+  width: min(384px, 72vw);
+  height: auto;
+}
+
 /* A green glow behind the logo that slowly breathes. */
 .hero-glow {
   position: absolute;
-  inset: -60%;
+  /* Wider than tall: it spreads to the sides and fades out before the header. */
+  inset: -25% -45%;
   border-radius: 50%;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--primary) 40%, transparent), transparent 75%);
-  filter: blur(20px);
+  /* Fades to a transparent green, not to `transparent`: no grey ring at the edge in the light theme. */
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--primary) 40%, transparent),
+    color-mix(in srgb, var(--primary) 12%, transparent) 50%,
+    color-mix(in srgb, var(--primary) 0%, transparent)
+  );
+  filter: blur(40px);
   pointer-events: none;
-  animation: hero-glow 6s ease-in-out infinite;
+  animation: hero-glow 8s ease-in-out infinite;
 }
 
 @keyframes hero-glow {
