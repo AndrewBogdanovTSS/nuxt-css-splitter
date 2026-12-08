@@ -23,10 +23,34 @@ export default defineConfig({
   presets: [presetWind4()],
   // `@layer properties, theme, base, shortcuts, default`: the stable layers get their own file.
   outputToCssLayers: true,
+  theme: {
+    // The tokens of `assets/theme.css`, so the light / dark theme switches every utility.
+    colors: {
+      'base': 'var(--bg)',
+      'muted': 'var(--bg-muted)',
+      'elevated': 'var(--bg-elevated)',
+      'accented': 'var(--bg-accented)',
+      'line': 'var(--border)',
+      'fg': 'var(--text)',
+      'strong': 'var(--text-highlighted)',
+      'dim': 'var(--text-muted)',
+      'primary': 'var(--primary)',
+      'on-primary': 'var(--on-primary)',
+    },
+    font: {
+      heading: 'var(--font-heading)',
+      sans: 'var(--font-sans)',
+      mono: 'var(--font-mono)',
+    },
+  },
   shortcuts: {
-    'card': 'bg-white border border-slate-200 rounded-lg p-3 mb-4 md:p-6',
-    'card-title': 'text-lg font-semibold mb-2 md:text-xl',
-    'badge': 'inline-block rounded px-2 py-0.5 text-xs font-mono',
+    'section-card': 'p-6 bg-base border border-line rounded-lg',
+    'section-title': 'mb-1 text-xl',
+    'section-text': 'max-w-[65ch] mb-5 text-dim',
+    'btn': 'inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-strong bg-elevated border border-line rounded-md cursor-pointer transition-colors hover:bg-accented hover:no-underline',
+    'btn-primary': 'btn text-on-primary bg-primary border-primary hover:bg-primary/85',
+    'badge': 'inline-block px-2 rounded text-xs font-medium whitespace-nowrap text-primary bg-primary/12',
+    'badge-off': 'inline-block px-2 rounded text-xs font-medium whitespace-nowrap text-dim bg-accented',
   },
   safelist: variants.flatMap(variant => utilities.map(utility => `${variant}${utility}`)),
 })
