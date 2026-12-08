@@ -124,6 +124,8 @@ Sizes are measured on the file a part would become (wrappers such as `@media`, `
 
 A part smaller than `minSize` stays in its source file: an extra request for a few rules costs more than it saves.
 
+A part that stays in the source is loaded before every extracted part. So when a small part overrides an extracted part (`sm:p-4` is extracted, the small `lg:` part has `lg:p-8`), it is extracted anyway, whatever its size, and loaded after that part. The same [ordering rules](#order-of-parts) apply.
+
 ```ts
 cssSplitter: {
   minSize: 1024,

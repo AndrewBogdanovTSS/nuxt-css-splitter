@@ -3,7 +3,7 @@ import type { AtRule, ChildNode, Container, Root } from 'postcss'
 
 import { findCascadeConflicts } from './cascade'
 import { collectLayerOrder, getLayerBlockName, getLayerGroup } from './layers'
-import { orderParts } from './order'
+import { orderParts, partDependencies } from './order'
 import { getMediaStrategy, isMediaSelected, normalizeMediaQuery } from './media'
 import { getSizeLimit } from './options'
 import { byteLength, measureSize } from './size'
@@ -249,6 +249,8 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
   if (options.media.mergeSmall)
     mergeSmallParts(small)
 
+  extractOverriddenParts()
+
   if (extracted.size === 0)
     return { css: source, parts: [], layerOrder, warnings, conflicts: [] }
 
@@ -347,6 +349,27 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
       leavesByKey.set(key, list)
       builtCss.set(key, css)
       extracted.add(key)
+    }
+  }
+
+  /**
+   * A part that stays in the source is loaded before every extracted part. When it used to
+   * override an extracted part (`lg:p-8` after `sm:p-4`), it is extracted too, whatever its size.
+   */
+  function extractOverriddenParts() {
+    if (extracted.size === 0)
+      return
+    const { firstAppearance, after } = partDependencies(leaves)
+    const kept = firstAppearance.filter(key => !extracted.has(key))
+    let changed = true
+    while (changed) {
+      changed = false
+      for (const key of kept) {
+        if (!extracted.has(key) && [...extracted].some(x => after.get(x)?.has(key))) {
+          extracted.add(key)
+          changed = true
+        }
+      }
     }
   }
 }

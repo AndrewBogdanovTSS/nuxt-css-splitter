@@ -10,9 +10,9 @@ p { color: rgb(0, 0, 0); }
   .md { color: rgb(0, 128, 0); padding-left: 17px; padding-right: 19px; margin-top: 5px; }
 }
 
-/* Small, but loaded by another strategy (`link`): stays in the source. */
+/* Small, loaded by another strategy (`link`), overrides no extracted part: stays in the source. */
 @media print {
-  p { color: rgb(1, 1, 1); }
+  p { text-decoration: underline; }
 }
 
 /* Big part (> maxSize): split into several files, loaded one after another. */

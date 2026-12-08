@@ -17,20 +17,19 @@ function propertyFamily(prop: string): string {
   return name.replace(/^-(?:webkit|moz|ms|o)-/, '').split('-')[0]!
 }
 
+export interface PartDependencies {
+  /** Keys in order of first appearance. */
+  firstAppearance: string[]
+  /** Key → keys of the parts that have to come after it. */
+  after: Map<string, Set<string>>
+}
+
 /**
- * Orders the parts of a stylesheet so that, as far as possible, every declaration still comes
- * after the declarations it used to override.
- *
- * Parts are merged by key (all `@media (min-width: 768px)` blocks of a file go into one part),
- * so their order is not obvious: UnoCSS, for example, outputs a shortcut with a `md:` variant
- * before the `sm:` utilities, and ordering parts by first appearance would load `md:` before `sm:`.
- *
  * Part X has to come before part Y when a declaration of X precedes a declaration of Y of the
  * same property family, in the same cascade layer and with the same importance (selectors are
- * not compared: utility classes on one element are different selectors). The parts are sorted
- * topologically; ties, and parts that interleave both ways, keep their order of first appearance.
+ * not compared: utility classes on one element are different selectors).
  */
-export function orderParts(leaves: OrderableLeaf[]): string[] {
+export function partDependencies(leaves: OrderableLeaf[]): PartDependencies {
   const firstAppearance: string[] = []
   // `${layer}\n${important}\n${family}` → key → [min, max] declaration index
   const ranges = new Map<string, Map<string, [number, number]>>()
@@ -88,10 +87,6 @@ export function orderParts(leaves: OrderableLeaf[]): string[] {
     visit(leaf.node, leaf.key, layer)
   }
 
-  if (firstAppearance.length < 2)
-    return firstAppearance
-
-  // edges: before[X] = set of parts that must come after X
   const after = new Map<string, Set<string>>(firstAppearance.map(k => [k, new Set()]))
   for (const byKey of ranges.values()) {
     if (byKey.size < 2)
@@ -103,6 +98,25 @@ export function orderParts(leaves: OrderableLeaf[]): string[] {
       }
     }
   }
+
+  return { firstAppearance, after }
+}
+
+/**
+ * Orders the parts of a stylesheet so that, as far as possible, every declaration still comes
+ * after the declarations it used to override.
+ *
+ * Parts are merged by key (all `@media (min-width: 768px)` blocks of a file go into one part),
+ * so their order is not obvious: UnoCSS, for example, outputs a shortcut with a `md:` variant
+ * before the `sm:` utilities, and ordering parts by first appearance would load `md:` before `sm:`.
+ *
+ * The parts are sorted topologically by {@link partDependencies}; ties, and parts that
+ * interleave both ways, keep their order of first appearance.
+ */
+export function orderParts(leaves: OrderableLeaf[]): string[] {
+  const { firstAppearance, after } = partDependencies(leaves)
+  if (firstAppearance.length < 2)
+    return firstAppearance
 
   const indegree = new Map<string, number>(firstAppearance.map(k => [k, 0]))
   for (const targets of after.values())

@@ -289,7 +289,7 @@ describe('splitCss: order of parts', () => {
 })
 
 describe('size limits', () => {
-  const rule = (selector: string, n = 1) => `${selector}{${Array.from({ length: n }, (_, i) => `--v${i}:${i}px`).join(';')}}`
+  const rule = (selector: string, n = 1, prefix = 'v') => `${selector}{${Array.from({ length: n }, (_, i) => `--${prefix}${i}:${i}px`).join(';')}}`
 
   it('measures the part file, wrappers included', () => {
     const css = '@supports (display:grid){@media (min-width:1000px){.a{gap:1px}}}'
@@ -335,20 +335,53 @@ describe('size limits', () => {
     expect(r.css).toContain('@layer base')
   })
 
+  describe('small parts that override extracted parts', () => {
+    const sm = `@media (min-width:640px){.sm\\:p-4{padding:16px}${Array.from({ length: 20 }, (_, i) => `.sm\\:m-${i}{margin:${i}px}`).join('')}}`
+    const lg = '@media (min-width:1024px){.lg\\:p-8{padding:32px}}'
+
+    it('extracts a small part that overrides an extracted part', () => {
+      // `lg:p-8` in the source would load before `sm:p-4` and lose.
+      const r = split(`.p-1{padding:1px}${sm}${lg}`, { minSize: 200 })
+      expect(r.css).toBe('.p-1{padding:1px}')
+      expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px)', '(min-width: 1024px)'])
+    })
+
+    it('keeps a small part that is overridden by an extracted part', () => {
+      const r = split(`.p-1{padding:1px}${lg}${sm}`, { minSize: 200 })
+      expect(r.css).toBe(`.p-1{padding:1px}${lg}`)
+      expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px)'])
+    })
+
+    it('follows chains of small parts', () => {
+      // `xl` only overrides `lg` (gap), which is extracted because it overrides `sm` (padding).
+      const lgGap = '@media (min-width:1024px){.lg\\:p-8{padding:32px;gap:8px}}'
+      const xl = '@media (min-width:1280px){.xl\\:gap-12{gap:48px}}'
+      const r = split(`.p-1{padding:1px}${sm}${lgGap}${xl}`, { minSize: 200 })
+      expect(r.css).toBe('.p-1{padding:1px}')
+      expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px)', '(min-width: 1024px)', '(min-width: 1280px)'])
+    })
+
+    it('ignores other properties and other layers', () => {
+      const r = split(`${sm}@media (min-width:1024px){.lg\\:gap-8{gap:32px}}@layer u{${lg}}`, { minSize: 200 })
+      expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px)'])
+    })
+  })
+
   describe('media.mergeSmall', () => {
     const css = [
       '.a{color:red}',
       `@media (min-width:640px){${rule('.a', 2)}}`,
       `@media (min-width:768px){${rule('.a', 2)}}`,
       `@media (min-width:1024px){${rule('.a', 40)}}`,
-      `@media print{${rule('.a', 2)}}`,
+      // Other properties: `print` does not override the `min-width` parts.
+      `@media print{${rule('.a', 2, 'p')}}`,
     ].join('')
 
     it('merges small media parts into one part loaded on any of their queries', () => {
       const r = split(css, { minSize: 100, media: { mergeSmall: true, overrides: [] } })
       expect(r.css).toBe('.a{color:red}')
       expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px), (min-width: 768px), print', '(min-width: 1024px)'])
-      expect(r.parts[0]!.css).toBe(`@media (min-width:640px){${rule('.a', 2)}}@media (min-width:768px){${rule('.a', 2)}}@media print{${rule('.a', 2)}}`)
+      expect(r.parts[0]!.css).toBe(`@media (min-width:640px){${rule('.a', 2)}}@media (min-width:768px){${rule('.a', 2)}}@media print{${rule('.a', 2, 'p')}}`)
       expect(r.parts[0]!.strategy).toBe('js')
     })
 
