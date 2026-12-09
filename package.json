@@ -1,6 +1,6 @@
 {
   "name": "nuxt-css-splitter",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Nuxt 4 module that splits CSS by media queries and cascade layers into dedicated files and loads them only when needed.",
   "keywords": [
     "nuxt",
