@@ -1,0 +1,63 @@
+/*
+ * Tokens follow the Nuxt design system: neutral surfaces, green primary (-500 in light mode,
+ * -400 in dark), Outfit headings, Inter body. UnoCSS colors (`bg-elevated`, `text-dim`…) read them.
+ */
+:root {
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-muted: #fafafa;
+  --bg-elevated: #f5f5f5;
+  --bg-accented: #e5e5e5;
+  --border: #e5e5e5;
+  --text: #404040;
+  --text-highlighted: #171717;
+  --text-muted: #737373;
+  --primary: #00c16a;
+  --on-primary: #ffffff;
+  --font-heading: 'Outfit', system-ui, sans-serif;
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+}
+
+/* Dark follows the system unless the toggle picked a theme (`data-theme` on <html>). */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0a0a0a;
+  --bg-muted: #171717;
+  --bg-elevated: #171717;
+  --bg-accented: #262626;
+  --border: #262626;
+  --text: #d4d4d4;
+  --text-highlighted: #ffffff;
+  --text-muted: #a3a3a3;
+  --primary: #00dc82;
+  --on-primary: #0a0a0a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0a0a0a;
+    --bg-muted: #171717;
+    --bg-elevated: #171717;
+    --bg-accented: #262626;
+    --border: #262626;
+    --text: #d4d4d4;
+    --text-highlighted: #ffffff;
+    --text-muted: #a3a3a3;
+    --primary: #00dc82;
+    --on-primary: #0a0a0a;
+  }
+}
+
+/* Element styles go in the `base` layer, so UnoCSS utilities override them. */
+@layer base {
+  body { margin: 0; font: 16px/1.6 var(--font-sans); color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased; }
+  h1, h2 { margin: 0; font-family: var(--font-heading); font-weight: 500; color: var(--text-highlighted); }
+  /* `:any-link` outweighs the `a { color: inherit }` of the UnoCSS preflight, which comes later in the same layer. */
+  a:any-link { color: var(--primary); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  code { padding: 1px 5px; font: 13px/1.4 var(--font-mono); color: var(--text-highlighted); background: var(--bg-elevated); border-radius: 4px; }
+  pre { margin: 20px 0 0; padding: 12px 16px; overflow-x: auto; background: var(--bg-muted); border: 1px solid var(--border); border-radius: 6px; }
+  pre code { padding: 0; background: none; }
+}
