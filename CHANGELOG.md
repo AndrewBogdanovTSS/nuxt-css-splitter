@@ -1,6 +1,27 @@
 # Changelog
 
 
+## v0.3.0
+
+[compare changes](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/compare/v0.2.0...v0.3.0)
+
+### 🚀 Enhancements
+
+- Nuxt DevTools tab **CSS Splitter** (dev only, also at `/__css-splitter/`). It previews how the CSS the dev server serves would be split with your options, and shows the report of the last production build: the parts with their sizes, the parts kept below `minSize`, the layers, the warnings, and a viewport slider that shows what a screen downloads. Set `devtools: false` to turn it off ([#25](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/pull/25))
+- The DevTools tab uses the project icon ([#23](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/pull/23))
+
+### 📖 Documentation
+
+- Project icon, and a centered README header with a link to the live demo ([#23](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/pull/23))
+
+### 🏡 Chore
+
+- Redesign the playground and run it with UnoCSS and the module defaults ([#23](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/pull/23))
+
+### ❤️ Contributors
+
+- AndrewBogdanovTSS <andrewbogdanov@ukr.net>
+
 ## v0.2.0
 
 [compare changes](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/compare/v0.1.1...v0.2.0)
