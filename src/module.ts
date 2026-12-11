@@ -1,6 +1,6 @@
 import { addPlugin, addServerPlugin, addTypeTemplate, addVitePlugin, createResolver, defineNuxtModule, useLogger } from '@nuxt/kit'
 
-import { formatReport } from './build/report'
+import { formatReport, formatViewportSummary } from './build/report'
 import { cssSplitterVitePlugin } from './build/vite-plugin'
 import { resolveSplitOptions } from './core/options'
 import type { UserSplitOptions } from './core/options'
@@ -12,14 +12,20 @@ import { setupDevtools } from './devtools/setup'
 import { getReportPath, writeBuildReport } from './devtools/storage'
 
 export type {
+  AutoReason,
+  ForcedPart,
   LayerSplitOptions,
   LayerStrategy,
+  JsLoadFlags,
   LoadStrategy,
   ManifestPart,
   MediaMatcher,
+  MediaOverride,
   MediaSplitOptions,
   MediaStrategy,
+  OrderCheck,
   PartInfo,
+  ReorderedPair,
   SizeLimit,
   SizeUnit,
   SplitManifest,
@@ -126,7 +132,7 @@ export default defineNuxtModule<ModuleOptions>({
     addTypeTemplate({
       filename: 'types/nuxt-css-splitter.d.ts',
       getContents: () => `declare module '${VIRTUAL_ID}' {
-  export const manifest: Record<string, Array<{ file: string, strategy: string, media?: string, layer?: string }>>
+  export const manifest: Record<string, Array<{ file: string, strategy: string, media?: string, layer?: string, renderBlocking?: boolean, preload?: boolean }>>
   export const loaderCode: string
 }
 `,
@@ -161,6 +167,8 @@ export default defineNuxtModule<ModuleOptions>({
         const formatted = options.report ? formatReport(result.report) : ''
         if (formatted)
           logger.info(`CSS split:\n${formatted}`)
+        if (formatted && options.report)
+          logger.info(formatViewportSummary(result, css, Object.keys(css).filter(file => !asyncCss.has(file)).sort()))
         if (options.report && skipped.length > 0)
           logger.info(`CSS of ${skipped.length} async chunk(s) (pages, layouts, lazy components) is not split, set \`cssSplitter.asyncChunks: true\` to split it.`)
 

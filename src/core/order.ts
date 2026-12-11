@@ -1,13 +1,21 @@
 import type { ChildNode, Container } from 'postcss'
 
+import { normalizeSelector } from './cascade'
+import { mayOverlap } from './media-query'
+import type { OrderCheck } from './types'
+
 export interface OrderableLeaf {
   node: ChildNode
   ancestors: Container[]
   key: string
 }
 
-/** `[family id, index]`: the id is `${layer}\n${important}\n${family}`, the index counts declarations in source order. */
-type Declaration = [id: string, index: number]
+/**
+ * `[family id, index, media]`: the id is `${layer}\n${important}\n${family}` (plus the selector with
+ * `orderCheck: 'selector'`), the index counts declarations in source order, `media` is the chain of
+ * `@media` queries around the declaration, joined by `\n` (empty outside of `@media`).
+ */
+type Declaration = [id: string, index: number, media: string]
 
 /**
  * `padding-top` → `padding`, `-webkit-mask-image` → `mask`: declarations that can override
@@ -20,8 +28,16 @@ function propertyFamily(prop: string): string {
   return name.replace(/^-(?:webkit|moz|ms|o)-/, '').split('-')[0]!
 }
 
+interface Scope {
+  layer: string
+  /** `@media` queries from the outside in. */
+  media: string[]
+  /** Selectors of the enclosing rules (nesting), only with `orderCheck: 'selector'`. */
+  selectors: string[]
+}
+
 /** The declarations of every leaf, in source order. */
-function collectDeclarations(leaves: OrderableLeaf[]): Declaration[][] {
+function collectDeclarations(leaves: OrderableLeaf[], check: OrderCheck): Declaration[][] {
   const anonymous = new WeakMap<Container, string>()
   let anonymousCount = 0
   let index = 0
@@ -41,15 +57,25 @@ function collectDeclarations(leaves: OrderableLeaf[]): Declaration[][] {
     return parent ? `${parent}.${own}` : own
   }
 
-  const visit = (node: ChildNode, layer: string, out: Declaration[]) => {
+  const enter = (node: Container, scope: Scope): Scope => {
+    const layer = layerName(node, scope.layer)
+    if (node.type === 'atrule' && (node as unknown as { name: string }).name.toLowerCase() === 'media')
+      return { ...scope, layer, media: [...scope.media, (node as unknown as { params: string }).params.trim()] }
+    if (node.type === 'rule' && check === 'selector')
+      return { ...scope, layer, selectors: [...scope.selectors, normalizeSelector((node as unknown as { selector: string }).selector)] }
+    return layer === scope.layer ? scope : { ...scope, layer }
+  }
+
+  const visit = (node: ChildNode, scope: Scope, out: Declaration[]) => {
     if (node.type === 'decl') {
-      out.push([`${layer}\n${node.important === true}\n${propertyFamily(node.prop)}`, index++])
+      const selector = check === 'selector' ? `\n${scope.selectors.join(' & ')}` : ''
+      out.push([`${scope.layer}\n${node.important === true}\n${propertyFamily(node.prop)}${selector}`, index++, scope.media.join('\n')])
       return
     }
     if (node.type === 'atrule' && node.name.toLowerCase().endsWith('keyframes'))
       return
     if ('nodes' in node && node.nodes) {
-      const inner = layerName(node as Container, layer)
+      const inner = enter(node as Container, scope)
       ;(node as Container).each((child) => {
         visit(child, inner, out)
       })
@@ -58,7 +84,7 @@ function collectDeclarations(leaves: OrderableLeaf[]): Declaration[][] {
 
   return leaves.map((leaf) => {
     const out: Declaration[] = []
-    visit(leaf.node, leaf.ancestors.reduce((name, ancestor) => layerName(ancestor, name), ''), out)
+    visit(leaf.node, leaf.ancestors.reduce<Scope>((scope, ancestor) => enter(ancestor, scope), { layer: '', media: [], selectors: [] }), out)
     return out
   })
 }
@@ -70,24 +96,30 @@ export interface PartDependencies {
   after: Map<string, Set<string>>
 }
 
+/** Whether two `media` chains of {@link Declaration} can match together. */
+function mediaOverlap(a: string, b: string): boolean {
+  return !a || !b || mayOverlap(a.split('\n'), b.split('\n'))
+}
+
 /** Dependencies between the parts, when leaf `i` (with declarations `declarations[i]`) belongs to part `keys[i]`. */
 function dependencies(keys: string[], declarations: Declaration[][]): PartDependencies {
   const firstAppearance = [...new Set(keys)]
-  // family id → key → [min, max] declaration index
-  const ranges = new Map<string, Map<string, [number, number]>>()
+  // family id → `key\0media` → declarations of the part under one `@media` chain
+  const ranges = new Map<string, Map<string, { key: string, media: string, min: number, max: number }>>()
 
   keys.forEach((key, i) => {
-    for (const [id, index] of declarations[i]!) {
+    for (const [id, index, media] of declarations[i]!) {
       let byKey = ranges.get(id)
       if (!byKey) {
         byKey = new Map()
         ranges.set(id, byKey)
       }
-      const range = byKey.get(key)
+      const group = `${key}\0${media}`
+      const range = byKey.get(group)
       if (range)
-        range[1] = index
+        range.max = index
       else
-        byKey.set(key, [index, index])
+        byKey.set(group, { key, media, min: index, max: index })
     }
   })
 
@@ -95,10 +127,12 @@ function dependencies(keys: string[], declarations: Declaration[][]): PartDepend
   for (const byKey of ranges.values()) {
     if (byKey.size < 2)
       continue
-    for (const [x, [minX]] of byKey) {
-      for (const [y, [, maxY]] of byKey) {
-        if (x !== y && minX < maxY)
-          after.get(x)!.add(y)
+    for (const x of byKey.values()) {
+      const targets = after.get(x.key)!
+      for (const y of byKey.values()) {
+        // Declarations that can never apply together do not override each other.
+        if (x.key !== y.key && x.min < y.max && !targets.has(y.key) && mediaOverlap(x.media, y.media))
+          targets.add(y.key)
       }
     }
   }
@@ -108,11 +142,16 @@ function dependencies(keys: string[], declarations: Declaration[][]): PartDepend
 
 /**
  * Part X has to come before part Y when a declaration of X precedes a declaration of Y of the
- * same property family, in the same cascade layer and with the same importance (selectors are
- * not compared: utility classes on one element are different selectors).
+ * same property family, in the same cascade layer, with the same importance, and under
+ * `@media` conditions that can match together (`(width<768px)` and `(width>=768px)` never do).
+ *
+ * With `check: 'property'` (the default), selectors are not compared: utility classes on one
+ * element are different selectors. With `check: 'selector'`, only declarations of rules with the
+ * same selector depend on each other, which is not safe when different classes of one element
+ * override each other.
  */
-export function partDependencies(leaves: OrderableLeaf[]): PartDependencies {
-  return dependencies(leaves.map(leaf => leaf.key), collectDeclarations(leaves))
+export function partDependencies(leaves: OrderableLeaf[], check: OrderCheck = 'property'): PartDependencies {
+  return dependencies(leaves.map(leaf => leaf.key), collectDeclarations(leaves, check))
 }
 
 /** Separates a part key from its run number while cycles are split. */
@@ -159,8 +198,8 @@ function keysInCycles({ firstAppearance, after }: PartDependencies): Set<string>
  *
  * @returns new segment key → key of its part
  */
-export function splitCycles(leaves: OrderableLeaf[]): Map<string, string> {
-  const declarations = collectDeclarations(leaves)
+export function splitCycles(leaves: OrderableLeaf[], check: OrderCheck = 'property'): Map<string, string> {
+  const declarations = collectDeclarations(leaves, check)
   const original = leaves.map(leaf => leaf.key)
   const cyclic = keysInCycles(dependencies(original, declarations))
   if (cyclic.size === 0)
@@ -232,8 +271,8 @@ export function splitCycles(leaves: OrderableLeaf[]): Map<string, string> {
  * first appearance. Cycles are removed beforehand by {@link splitCycles}; if one is left,
  * the earliest remaining part comes first.
  */
-export function orderParts(leaves: OrderableLeaf[]): string[] {
-  const { firstAppearance, after } = partDependencies(leaves)
+export function orderParts(leaves: OrderableLeaf[], check: OrderCheck = 'property'): string[] {
+  const { firstAppearance, after } = partDependencies(leaves, check)
   if (firstAppearance.length < 2)
     return firstAppearance
 

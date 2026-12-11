@@ -75,7 +75,7 @@ pre { margin: 6px 0 0; padding: 8px; background: var(--soft); border-radius: 6px
 `
 
 const SCRIPT = /* js */ `
-var state = { view: 'preview', preview: null, build: null, versions: null, loading: false, error: null, width: 1280, type: 'screen', scheme: 'light', unit: 'size' };
+var state = { view: 'preview', preview: null, build: null, versions: null, loading: false, error: null, width: 1280, type: 'screen', scheme: 'light', pointer: 'mouse', unit: 'size' };
 var $ = function (id) { return document.getElementById(id); };
 
 function esc(value) {
@@ -99,7 +99,9 @@ function label(part) {
 function matches(part) {
   if (!part.media) return true;
   if (!part.match) return false;
-  var ranges = part.match[state.type + '-' + state.scheme] || [];
+  var key = state.type + '-' + state.scheme;
+  // Reports of older builds have no touch ranges: the mouse ones are close enough.
+  var ranges = (state.type === 'screen' && state.pointer === 'touch' && part.match[key + '-touch']) || part.match[key] || [];
   for (var i = 0; i < ranges.length; i++) {
     if (state.width >= ranges[i][0] && (ranges[i][1] === null || state.width <= ranges[i][1])) return true;
   }
@@ -112,6 +114,20 @@ function status(part) {
   if (match) return 'loaded';
   return part.unknownMedia ? 'unknown' : 'off';
 }
+/** blocking (applied before the first paint) | after (applied by the loader, maybe after it) | null */
+function phase(part) {
+  var s = status(part);
+  if (s !== 'loaded') return null;
+  if (part.strategy === 'blocking' || part.strategy === 'link' || (part.strategy === 'js' && part.renderBlocking)) return 'blocking';
+  return 'after';
+}
+function strategyLabel(part) {
+  return [part.strategy, part.renderBlocking && 'render-blocking', part.preload && 'preload'].filter(Boolean).join(' + ');
+}
+var AUTO_TEXT = {
+  'interaction-only': 'auto: every rule needs :hover, :focus-visible or :active, so it cannot change the first paint',
+  layout: 'auto: some rules apply without interaction, so the part holds the first paint',
+};
 var STATUS_TEXT = {
   loaded: 'loaded at this width',
   link: 'downloaded at low priority, does not apply',
@@ -119,7 +135,8 @@ var STATUS_TEXT = {
   unknown: 'the browser decides (unknown media feature)',
 };
 var STRATEGY_TEXT = {
-  js: 'inserted by the loader when the media query matches',
+  js: 'inserted by the loader when the media query matches, applied after the first paint',
+  'js + render-blocking': 'inserted by the loader when the media query matches, holds the first paint while the page loads',
   link: '<link media>: always downloaded, render-blocking only when it matches',
   blocking: 'render-blocking <link>, next to the source file',
   async: 'inserted by the loader right away, not render-blocking',
@@ -127,7 +144,7 @@ var STRATEGY_TEXT = {
 };
 
 function totals(report) {
-  var t = { original: 0, source: 0, loaded: 0, link: 0, off: 0 };
+  var t = { original: 0, source: 0, loaded: 0, link: 0, off: 0, blocking: 0, after: 0 };
   report.files.forEach(function (file) {
     if (file.async) return;
     t.original += size(file, true);
@@ -135,10 +152,13 @@ function totals(report) {
     file.parts.forEach(function (part) {
       var s = status(part);
       t[s === 'unknown' ? 'off' : s] += size(part);
+      var p = phase(part);
+      if (p) t[p] += size(part);
     });
   });
   t.all = t.source + t.loaded + t.link + t.off;
   t.downloaded = t.source + t.loaded + t.link;
+  t.blocking += t.source;
   return t;
 }
 
@@ -157,14 +177,17 @@ function renderHeader() {
   ['size', 'gzip'].forEach(function (unit) { $('unit-' + unit).setAttribute('aria-pressed', String(state.unit === unit)); });
   ['screen', 'print'].forEach(function (type) { $('type-' + type).setAttribute('aria-pressed', String(state.type === type)); });
   ['light', 'dark'].forEach(function (scheme) { $('scheme-' + scheme).setAttribute('aria-pressed', String(state.scheme === scheme)); });
+  ['mouse', 'touch'].forEach(function (pointer) { $('pointer-' + pointer).setAttribute('aria-pressed', String(state.pointer === pointer)); });
 }
 
 function renderViewport(report) {
   var t = totals(report);
   var pct = function (n) { return t.all ? (n / t.all * 100) : 0; };
   var saved = t.original ? Math.round((1 - t.downloaded / t.original) * 100) : 0;
-  return '<div class="total">' + esc(state.width) + 'px ' + esc(state.type) + (state.scheme === 'dark' ? ', dark' : '') +
+  return '<div class="total">' + esc(state.width) + 'px ' + esc(state.type) + (state.type === 'screen' && state.pointer === 'touch' ? ', touch' : '') + (state.scheme === 'dark' ? ', dark' : '') +
     ': ' + bytes(t.source + t.loaded) + ' applied' + (t.link ? ' + ' + bytes(t.link) + ' downloaded at low priority' : '') + '</div>' +
+    '<div id="phases" title="Render-blocking: source files, blocking / matching link parts, matching js parts with renderBlocking. After the first paint: js parts without renderBlocking, async / idle parts (a layout shift risk).">' +
+    bytes(t.blocking) + ' render-blocking, ' + bytes(t.after) + ' applied after the first paint</div>' +
     '<div class="muted">' + bytes(t.downloaded) + ' downloaded of ' + bytes(t.all) + ' (app CSS: ' + bytes(t.original) + ' without splitting' +
     (saved > 0 ? ', ' + saved + '% less' : '') + '). CSS of pages and lazy components is not counted: it loads with them.</div>' +
     '<div class="bar" title="source files, loaded parts, parts downloaded at low priority, parts not loaded">' +
@@ -183,8 +206,9 @@ function renderParts(file) {
   var rows = file.parts.map(function (part) {
     var s = status(part);
     return '<tr class="' + (s === 'off' ? 'off' : '') + '">' +
-      '<td><span class="dot c-' + s + '" title="' + esc(STATUS_TEXT[s]) + '"></span>' + esc(label(part)) + '</td>' +
-      '<td><span class="badge" title="' + esc(STRATEGY_TEXT[part.strategy] || '') + '">' + esc(part.strategy) + '</span></td>' +
+      '<td><span class="dot c-' + s + '" title="' + esc(STATUS_TEXT[s]) + '"></span>' + esc(label(part)) +
+      (part.interleavedWith && part.interleavedWith.length ? '<div class="muted small">own file: interleaved with ' + esc(part.interleavedWith.join(', ')) + ' in the source</div>' : '') + '</td>' +
+      '<td><span class="badge" title="' + esc(STRATEGY_TEXT[strategyLabel(part).replace(' + preload', '')] || '') + (part.preload ? ', preloaded from the server HTML' : '') + (part.auto ? '. ' + AUTO_TEXT[part.auto] : '') + '">' + esc(strategyLabel(part)) + (part.auto ? ' (auto)' : '') + '</span></td>' +
       '<td class="mono muted">' + esc(part.file.split('/').pop()) + '</td>' +
       '<td class="num">' + bytes(part.size) + '</td><td class="num">' + bytes(part.gzip) + '</td></tr>';
   }).join('');
@@ -207,6 +231,19 @@ function renderFile(file, report) {
         return '<tr><td>' + esc(label(part)) + '</td><td><span class="badge">' + esc(part.strategy) + '</span></td>' +
           '<td class="muted">' + limit(part.size, report.sizeUnit) + ' is smaller than minSize ' + limit(part.minSize, report.sizeUnit) + '</td></tr>';
       }).join('') + '</tbody></table>';
+  }
+  if (file.forced && file.forced.length) {
+    html += '<h3>Moved despite minSize</h3><table><thead><tr><th>Part</th><th>Strategy</th><th>Reason</th></tr></thead><tbody>' +
+      file.forced.map(function (part) {
+        return '<tr><td>' + esc(label(part)) + '</td><td><span class="badge">' + esc(part.strategy) + '</span></td>' +
+          '<td class="muted">' + limit(part.size, report.sizeUnit) + ' is smaller than minSize ' + limit(part.minSize, report.sizeUnit) +
+          ', but it used to override ' + esc(part.by.join(', ')) + ': left in the file, it would load before ' + (part.by.length > 1 ? 'them' : 'it') + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+  if (file.reordered && file.reordered.length) {
+    html += '<h3>Order relaxed by orderCheck: &quot;selector&quot; (' + file.reordered.length + ' pair' + (file.reordered.length > 1 ? 's' : '') + ')</h3>' +
+      '<p class="muted small">The default &quot;property&quot; check would have kept these parts in source order. Different classes of one element can still override each other across them.</p>' +
+      '<ul class="plain warn mono">' + file.reordered.map(function (pair) { return '<li>' + esc(pair.earlier) + ' now loads after ' + esc(pair.later) + '</li>'; }).join('') + '</ul>';
   }
   if (file.layers.length) {
     html += '<h3>Cascade layers</h3><div class="chips">' + file.layers.map(function (layer) {
@@ -231,8 +268,8 @@ function renderReport(report) {
     '<span class="spacer"></span><span class="muted small">' + (exact ? 'nuxt build, ' + new Date(report.date).toLocaleString() : 'dev preview, ' + new Date(report.date).toLocaleTimeString()) + '</span></div>' +
     '<div class="viewport-row"><input id="width" type="range" min="240" max="2560" step="1" value="' + state.width + '" aria-label="Viewport width">' +
     '<input id="width-number" type="number" min="0" max="10000" value="' + state.width + '" aria-label="Viewport width in px"> px ' +
-    '<span class="segmented">' + [['375', 'Phone'], ['768', 'Tablet'], ['1280', 'Laptop'], ['1920', 'Desktop']].map(function (p) {
-      return '<button data-width="' + p[0] + '" title="' + p[0] + 'px">' + p[1] + '</button>';
+    '<span class="segmented">' + [['375', 'Phone', 'touch'], ['768', 'Tablet', 'touch'], ['1280', 'Laptop', 'mouse'], ['1920', 'Desktop', 'mouse']].map(function (p) {
+      return '<button data-width="' + p[0] + '" data-pointer="' + p[2] + '" title="' + p[0] + 'px, ' + p[2] + '">' + p[1] + '</button>';
     }).join('') + '</span></div>' +
     '<div id="viewport-total">' + renderViewport(report) + '</div></section>';
 
@@ -342,13 +379,21 @@ document.addEventListener('input', function (event) {
 document.addEventListener('click', function (event) {
   var button = event.target.closest('button');
   if (!button) return;
-  if (button.dataset.width) { state.width = Number(button.dataset.width); renderWidth(); return; }
+  if (button.dataset.width) {
+    state.width = Number(button.dataset.width);
+    // Phone and tablet presets switch to touch (hover: none), laptop and desktop to a mouse.
+    state.pointer = button.dataset.pointer;
+    renderHeader();
+    renderWidth();
+    return;
+  }
   if (button.id === 'refresh') { load(true); return; }
   var id = button.id.split('-');
   if (id[0] === 'view') state.view = id[1];
   else if (id[0] === 'unit') state.unit = id[1];
   else if (id[0] === 'type') state.type = id[1];
   else if (id[0] === 'scheme') state.scheme = id[1];
+  else if (id[0] === 'pointer') state.pointer = id[1];
   else return;
   render();
 });
@@ -379,6 +424,10 @@ export function renderPage(): string {
   <span class="segmented" title="Media type">
     <button id="type-screen" aria-pressed="true">screen</button>
     <button id="type-print" aria-pressed="false">print</button>
+  </span>
+  <span class="segmented" title="Primary pointer: hover / pointer media features">
+    <button id="pointer-mouse" aria-pressed="true">mouse</button>
+    <button id="pointer-touch" aria-pressed="false">touch</button>
   </span>
   <span class="segmented" title="prefers-color-scheme">
     <button id="scheme-light" aria-pressed="true">light</button>

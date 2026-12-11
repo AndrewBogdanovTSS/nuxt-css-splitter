@@ -1,5 +1,7 @@
 import type { ChildNode, Container, Root, Rule } from 'postcss'
 
+import { mayOverlap } from './media-query'
+
 const BASE_KEY = '|'
 
 interface RuleInfo {
@@ -8,6 +10,8 @@ interface RuleInfo {
   selector: string
   layer: string
   media: string
+  /** `@media` queries around the rule, from the outside in. */
+  queries: string[]
   declarations: Map<string, boolean>
 }
 
@@ -20,11 +24,11 @@ export interface CascadeConflict {
   overriddenBy: string
 }
 
-function normalizeSelector(selector: string): string {
+export function normalizeSelector(selector: string): string {
   return selector.replace(/\s+/g, ' ').replace(/\s*([>+~,])\s*/g, '$1').trim()
 }
 
-function describeKey(key: string): string {
+export function describeKey(key: string): string {
   if (key === BASE_KEY)
     return 'the source file'
   const [layer, media] = key.split('|')
@@ -37,8 +41,9 @@ function describeKey(key: string): string {
  * cascade layer and the same importance now comes last and wins (and the same between parts
  * loaded in another order than they appeared in).
  *
- * The check is deliberately simple: equal selectors only (specificity is not computed) and
- * conditions are not compared (a later `@media print` rule is treated as a possible override).
+ * The check is deliberately simple: equal selectors only (specificity is not computed). Rules whose
+ * `@media` conditions can never match together are skipped (see `mayOverlap`); other conditions
+ * (`@supports`, `@container`) are not compared.
  */
 export function findCascadeConflicts(
   root: Root,
@@ -50,7 +55,7 @@ export function findCascadeConflicts(
   let anonymous = 0
   const rank = (key: string) => key === BASE_KEY ? -1 : partOrder.indexOf(key)
 
-  const walk = (container: Container, ctx: { key: string, selectors: string[], layer: string, media: string }) => {
+  const walk = (container: Container, ctx: { key: string, selectors: string[], layer: string, media: string, queries: string[] }) => {
     container.each((node) => {
       const key = keyOf(node) ?? ctx.key
 
@@ -58,12 +63,14 @@ export function findCascadeConflicts(
         const name = node.name.toLowerCase()
         if (!node.nodes || name === 'keyframes' || name.endsWith('keyframes'))
           return
-        let { layer, media } = ctx
+        let { layer, media, queries } = ctx
         if (name === 'layer')
           layer = node.params.trim() ? (layer ? `${layer}.${node.params.trim()}` : node.params.trim()) : `anonymous-${anonymous++}`
         if (name === 'media' || name === 'supports' || name === 'container')
           media = `${media}@${name} ${node.params.trim()}`
-        walk(node, { key, selectors: ctx.selectors, layer, media })
+        if (name === 'media')
+          queries = [...queries, node.params.trim()]
+        walk(node, { key, selectors: ctx.selectors, layer, media, queries })
         return
       }
 
@@ -78,12 +85,12 @@ export function findCascadeConflicts(
           declarations.set(child.prop.toLowerCase(), child.important === true)
       })
       if (declarations.size > 0)
-        rules.push({ order: order++, key, selector: selectors.join(' & '), layer: ctx.layer, media: ctx.media, declarations })
-      walk(rule, { key, selectors, layer: ctx.layer, media: ctx.media })
+        rules.push({ order: order++, key, selector: selectors.join(' & '), layer: ctx.layer, media: ctx.media, queries: ctx.queries, declarations })
+      walk(rule, { key, selectors, layer: ctx.layer, media: ctx.media, queries: ctx.queries })
     })
   }
 
-  walk(root, { key: BASE_KEY, selectors: [], layer: '', media: '' })
+  walk(root, { key: BASE_KEY, selectors: [], layer: '', media: '', queries: [] })
 
   const groups = new Map<string, RuleInfo[]>()
   for (const rule of rules) {
@@ -104,6 +111,8 @@ export function findCascadeConflicts(
       for (let j = i + 1; j < group.length; j++) {
         const later = group[j]!
         if (earlier.key === later.key || rank(earlier.key) < rank(later.key))
+          continue
+        if (earlier.queries.length > 0 && later.queries.length > 0 && !mayOverlap(earlier.queries, later.queries))
           continue
         // `earlier` now comes after `later`
         for (const [property, important] of earlier.declarations) {

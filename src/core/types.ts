@@ -11,10 +11,59 @@ import type { CascadeConflict } from './cascade'
  */
 export type LoadStrategy = 'js' | 'link' | 'blocking' | 'async' | 'idle'
 
-export type MediaStrategy = Extract<LoadStrategy, 'js' | 'link'>
+/**
+ * Strategy of media parts: `js`, `link`, or `auto`, which picks per part from its CSS:
+ * - a part whose rules all apply on interaction only (every selector has `:hover`,
+ *   `:focus-visible` or `:active`) goes on `js`: it cannot change the first paint;
+ * - any other part goes on `js` with `renderBlocking`, so it is applied before the first paint.
+ */
+export type MediaStrategy = Extract<LoadStrategy, 'js' | 'link'> | 'auto'
+
+/** Why the `auto` strategy picked the strategy of a part. */
+export type AutoReason = 'interaction-only' | 'layout'
 export type LayerStrategy = Extract<LoadStrategy, 'blocking' | 'async' | 'idle'>
 
 export type MediaMatcher = string | RegExp | ((query: string) => boolean)
+
+/** How a part of the `js` strategy is loaded (see `MediaSplitOptions.renderBlocking` / `preload`). */
+export interface JsLoadFlags {
+  /**
+   * Hold the first paint until the part is loaded, when it matches while the page is loading
+   * (`blocking="render"` on the link the loader inserts). Only used by the `js` strategy.
+   */
+  renderBlocking?: boolean
+  /**
+   * Render `<link rel="preload" as="style" media="...">` for the part in the server HTML,
+   * so a matching part starts downloading while the HTML is parsed. Only used by the `js` strategy.
+   */
+  preload?: boolean
+}
+
+/** A strategy override for media queries that match `match`. */
+export interface MediaOverride extends JsLoadFlags {
+  match: MediaMatcher
+  /** Strategy of the matching parts. @default `media.strategy` */
+  strategy?: MediaStrategy
+}
+
+/** Load strategy of a media part with its `js` flags (set only when `true`). `auto` is resolved per part by the split. */
+export interface MediaLoad {
+  strategy: MediaStrategy
+  renderBlocking?: true
+  preload?: true
+}
+
+/**
+ * Which declarations of two parts depend on each other (the later part has to load after
+ * the earlier one):
+ * - `'property'`: same property family, cascade layer and importance (selectors are not compared);
+ * - `'selector'`: the same, and the same selector. Not safe: different classes of one element
+ *   (`md:px-4` in a shortcut, `<lg:px-8` as a utility) can still override each other.
+ *
+ * In both modes, declarations under `@media` queries that can never match together do not depend
+ * on each other.
+ */
+export type OrderCheck = 'property' | 'selector'
 
 /** What a size limit is measured in. */
 export type SizeUnit = 'bytes' | 'gzip'
@@ -41,11 +90,27 @@ export interface MediaSplitOptions {
   /** Default load strategy of media files. @default 'js' */
   strategy: MediaStrategy
   /**
-   * Per-query strategy overrides, checked in order against the normalized query
-   * (a string matches when the query contains it).
+   * Per-query overrides, checked in order against the normalized query
+   * (a string matches when the query contains it). The first match wins; the fields it does not
+   * set (`strategy`, `renderBlocking`, `preload`) fall back to the values of `media`.
    * @default [{ match: 'print', strategy: 'link' }]
    */
-  overrides: Array<{ match: MediaMatcher, strategy: MediaStrategy }>
+  overrides: MediaOverride[]
+  /**
+   * Parts of the `js` strategy that match while the page is loading hold the first paint
+   * until they are loaded, like a `<link>` in the server HTML (`blocking="render"`).
+   * Later inserts (resize, rotation, lazy chunks) never block. Browsers without `blocking`
+   * support apply the part after the first paint, as without this option.
+   * @default false
+   */
+  renderBlocking: boolean
+  /**
+   * Render `<link rel="preload" as="style" media="...">` for every part of the `js` strategy
+   * in the server HTML, so a matching part starts downloading while the HTML is parsed.
+   * The browser only fetches the parts whose media matches.
+   * @default false
+   */
+  preload: boolean
   /** Only queries matching one of these are extracted. Empty = all. */
   include: MediaMatcher[]
   /** Queries matching one of these are never extracted. */
@@ -59,9 +124,18 @@ export interface MediaSplitOptions {
    * and load strategy) instead of staying in the source. The merged part is loaded when any of its
    * queries matches; every rule keeps its own `@media` wrapper, so it only applies when its own
    * query matches. When the merged part is still smaller than `minSize`, it stays in the source.
+   *
+   * - `true`: only parts that load at the same screen widths (with a mouse and on a touch screen,
+   *   light and dark, and in print) are merged, such as `(min-width: 768px)` and `(min-width: 48em)`,
+   *   so no device downloads more than without merging. Parts that match at no width of a regular
+   *   screen (`forced-colors: active`, `prefers-reduced-motion: reduce`) are merged with each other.
+   *   A part whose query uses a feature the module does not know is not merged.
+   * - `'strategy'`: parts are merged whatever devices they match: `(min-width: 640px)` and
+   *   `(min-width: 768px)` become one part, which a 700px screen downloads in full. Fewer requests,
+   *   more bytes; `(max-width: 1440px)` and `(hover: hover)` can end up in a part every device loads.
    * @default false
    */
-  mergeSmall: boolean
+  mergeSmall: boolean | 'strategy'
 }
 
 export interface LayerSplitOptions {
@@ -99,6 +173,8 @@ export interface SplitOptions {
   sizeUnit: SizeUnit
   /** Look for declarations whose winner changes because of the split. @default true */
   cascadeCheck?: boolean
+  /** Which declarations keep two parts in order, see {@link OrderCheck}. @default 'property' */
+  orderCheck?: OrderCheck
   media: MediaSplitOptions
   layers: LayerSplitOptions
 }
@@ -113,6 +189,19 @@ export interface SplitPart {
   layer?: string
   media?: string
   strategy: LoadStrategy
+  /** `js` parts: hold the first paint when they match while the page is loading. */
+  renderBlocking?: true
+  /** `js` parts: preloaded from the server HTML. */
+  preload?: true
+  /** Made of several small media parts (`media.mergeSmall`). */
+  merged?: true
+  /** `auto` strategy: why the strategy was picked. */
+  auto?: AutoReason
+  /**
+   * Segments `#2`, `#3`, ...: the parts the segment was cut from its previous segment for (they
+   * come between the two in the source and have to load between them), as labels (`@media (a)`).
+   */
+  interleavedWith?: string[]
   css: string
   /** `[index, count]` (1-based) when a part bigger than `maxSize` was split into several files. */
   chunk?: [index: number, count: number]
@@ -131,6 +220,29 @@ export interface SplitResult {
   conflicts: CascadeConflict[]
   /** Parts that could be extracted but stay in the source because they are smaller than `minSize`. */
   kept: KeptPart[]
+  /** Parts smaller than `minSize` that are extracted anyway, to keep the cascade order. */
+  forced: ForcedPart[]
+  /**
+   * `orderCheck: 'selector'` only: pairs of parts that the `'property'` check would have kept in
+   * source order, and that are now loaded the other way round (`earlier` loads after `later`).
+   * Labels such as `@media (a)`; a part that stays in the source loads before every extracted part.
+   */
+  reordered: ReorderedPair[]
+}
+
+/** A part smaller than its `minSize` that is extracted to keep the cascade order. */
+export interface ForcedPart extends KeptPart {
+  /**
+   * The extracted parts it used to override (labels such as `@media (width>=768px)`): staying in
+   * the source, it would load before them.
+   */
+  by: string[]
+}
+
+/** See `SplitResult.reordered`. */
+export interface ReorderedPair {
+  earlier: string
+  later: string
 }
 
 /** A part left in its source file because it is smaller than its `minSize`. */
@@ -152,6 +264,10 @@ export interface ManifestPart {
   strategy: LoadStrategy
   media?: string
   layer?: string
+  /** `js` parts: hold the first paint when they match while the page is loading. */
+  renderBlocking?: true
+  /** `js` parts: preloaded from the server HTML. */
+  preload?: true
 }
 
 /**

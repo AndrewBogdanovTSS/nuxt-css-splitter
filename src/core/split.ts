@@ -1,13 +1,14 @@
 import postcss from 'postcss'
-import type { AtRule, ChildNode, Container, Root } from 'postcss'
+import type { AtRule, ChildNode, Container, Root, Rule } from 'postcss'
 
 import { findCascadeConflicts } from './cascade'
 import { collectLayerOrder, getLayerBlockName, getLayerGroup, getLayerOrderHazard } from './layers'
 import { orderParts, partDependencies, splitCycles } from './order'
-import { getMediaStrategy, isMediaSelected, normalizeMediaQuery } from './media'
+import { getMediaMatch } from '../devtools/media'
+import { getMediaLoad, isMediaSelected, normalizeMediaQuery } from './media'
 import { getSizeLimit } from './options'
 import { byteLength, measureSize } from './size'
-import type { KeptPart, LoadStrategy, PartInfo, SizeUnit, SplitOptions, SplitPart, SplitResult } from './types'
+import type { AutoReason, ForcedPart, KeptPart, LoadStrategy, PartInfo, ReorderedPair, SizeUnit, SplitOptions, SplitPart, SplitResult } from './types'
 
 const BASE_KEY = '|'
 const CONDITIONAL_AT_RULES = new Set(['media', 'supports', 'container', 'scope', 'when', 'else'])
@@ -104,11 +105,76 @@ function parseKey(key: string): { layer?: string, media?: string } {
   }
 }
 
-function getStrategy(key: string, options: SplitOptions): LoadStrategy {
+/** Load strategy of a part, with the `js` flags of media parts. */
+interface PartLoad {
+  strategy: LoadStrategy
+  renderBlocking?: true
+  preload?: true
+  auto?: AutoReason
+}
+
+type PartState = PartInfo & PartLoad
+
+function getLoad(key: string, leaves: Leaf[], options: SplitOptions): PartLoad {
   const { layer, media } = parseKey(key)
-  if (media)
-    return getMediaStrategy(media, options.media)
-  return options.layers.strategies[layer!] ?? options.layers.strategy
+  if (!media)
+    return { strategy: options.layers.strategies[layer!] ?? options.layers.strategy }
+  const { strategy, ...flags } = getMediaLoad(media, options.media)
+  if (strategy !== 'auto')
+    return { strategy, ...flags }
+  return isInteractionOnly(leaves)
+    ? { strategy: 'js', ...flags, auto: 'interaction-only' }
+    : { strategy: 'js', renderBlocking: true, ...flags, auto: 'layout' }
+}
+
+/** `:hover`, `:focus-visible`, `:active` (not in an escaped class name such as `.hover\:x`). */
+const INTERACTION = /(?<!\\):(?:hover|focus-visible|active)(?![\w-])/i
+
+/** Whether a selector only matches on interaction: `:not(:hover)` matches without one. */
+function isInteractionSelector(selector: string): boolean {
+  return INTERACTION.test(selector.replace(/:not\([^()]*(?:\([^()]*\)[^()]*)*\)/gi, ''))
+}
+
+function isInteractionRule(rule: Rule): boolean {
+  return rule.selectors.every(isInteractionSelector)
+}
+
+/**
+ * Whether every declaration of the leaves is in a rule that only applies on interaction (every
+ * selector has `:hover`, `:focus-visible` or `:active`): such a part cannot change the first paint.
+ * `@font-face`, `@keyframes` and other at-rules that are not conditional make it `false`.
+ */
+function isInteractionOnly(leaves: Leaf[]): boolean {
+  let declarations = 0
+  const visit = (node: ChildNode, interactive: boolean): boolean => {
+    switch (node.type) {
+      case 'decl':
+        declarations++
+        return interactive
+      case 'rule': {
+        const inner = interactive || isInteractionRule(node)
+        return node.nodes.every(child => visit(child, inner))
+      }
+      case 'atrule': {
+        const name = node.name.toLowerCase()
+        if (name !== 'layer' && !CONDITIONAL_AT_RULES.has(name))
+          return false
+        return (node.nodes ?? []).every(child => visit(child, interactive))
+      }
+      default:
+        return true
+    }
+  }
+  const result = leaves.every(leaf => visit(leaf.node, leaf.ancestors.some(a => a.type === 'rule' && isInteractionRule(a as Rule))))
+  return result && declarations > 0
+}
+
+/** `renderBlocking` / `preload` of a part, only the ones that are set. */
+function loadFlags(load: PartLoad): Pick<PartLoad, 'renderBlocking' | 'preload'> {
+  return {
+    ...(load.renderBlocking ? { renderBlocking: true as const } : {}),
+    ...(load.preload ? { preload: true as const } : {}),
+  }
 }
 
 /**
@@ -136,8 +202,11 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
     warnings.push(`Layered content is not moved: ${layerHazard}.`)
 
   if (!wantsMedia && !wantsLayers)
-    return { css: source, parts: [], layerOrder, warnings, conflicts: [], kept: [] }
+    return { css: source, parts: [], layerOrder, warnings, conflicts: [], kept: [], forced: [], reordered: [] }
 
+  const check = options.orderCheck ?? 'property'
+  /** Segment key (`key#2`) → key of its part, filled by `splitCycles`. */
+  const segments = new Map<string, string>()
   const leaves: Leaf[] = []
 
   const enters = (node: ChildNode, ctx: Context): Context => {
@@ -236,17 +305,18 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
   walk(root, { ancestors: [], layer: undefined, media: undefined })
 
   // Decide which parts are big enough, measuring the files they would be.
-  const infos = new Map<string, PartInfo & { strategy: LoadStrategy }>()
+  const infos = new Map<string, PartState>()
   const leavesByKey = new Map<string, Leaf[]>()
   for (const leaf of leaves) {
     let list = leavesByKey.get(leaf.key)
     if (!list) {
       list = []
       leavesByKey.set(leaf.key, list)
-      infos.set(leaf.key, { ...parseKey(leaf.key), strategy: getStrategy(leaf.key, options) })
     }
     list.push(leaf)
   }
+  for (const [key, list] of leavesByKey)
+    infos.set(key, { ...parseKey(key), ...getLoad(key, list, options) })
 
   const builtCss = new Map<string, string>()
   const extracted = new Set<string>()
@@ -269,21 +339,25 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
   if (options.media.mergeSmall)
     mergeSmallParts(small)
 
-  extractOverriddenParts()
+  const forcedBy = extractOverriddenParts()
 
+  const smallPart = (key: string): KeptPart => {
+    const { strategy, layer, media } = infos.get(key)!
+    return { ...(layer ? { layer } : {}), ...(media ? { media } : {}), strategy, ...smallSizes.get(key)! }
+  }
   // Small parts that were neither merged nor extracted to keep the cascade.
   const kept: KeptPart[] = small
     .filter(key => !extracted.has(key) && leavesByKey.get(key)![0]!.key === key)
-    .map((key) => {
-      const { strategy, layer, media } = infos.get(key)!
-      return { ...(layer ? { layer } : {}), ...(media ? { media } : {}), strategy, ...smallSizes.get(key)! }
-    })
+    .map(smallPart)
+  // Small parts extracted to keep the cascade.
+  const forced: ForcedPart[] = [...forcedBy].map(([key, by]) => ({ ...smallPart(key), by: by.map(label) }))
 
   if (extracted.size === 0)
-    return { css: source, parts: [], layerOrder, warnings, conflicts: [], kept }
+    return { css: source, parts: [], layerOrder, warnings, conflicts: [], kept, forced, reordered: [] }
 
   const movedLeaves = leaves.filter(leaf => extracted.has(leaf.key))
-  const segments = splitCycles(movedLeaves)
+  for (const [segment, part] of splitCycles(movedLeaves, check))
+    segments.set(segment, part)
   if (segments.size > 0) {
     // Parts cut into segments: rebuild every segment, the first one keeps the key of the part.
     const cut = new Set(segments.values())
@@ -298,8 +372,10 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
       builtCss.set(key, buildPart(list).toString().trim())
     }
   }
+  const interleaved = segments.size > 0 ? interleavedParts(segments) : new Map<string, string[]>()
   const movedKeys = new Map<ChildNode, string>(movedLeaves.map(leaf => [leaf.node, leaf.key]))
-  const partOrder = orderParts(movedLeaves)
+  const partOrder = orderParts(movedLeaves, check)
+  const reordered = check === 'selector' ? reorderedPairs(partOrder) : []
   const conflicts = options.cascadeCheck === false ? [] : findCascadeConflicts(root, node => movedKeys.get(node), partOrder)
 
   // Remove the moved nodes from the source.
@@ -332,8 +408,8 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
 
   const parts: SplitPart[] = []
   for (const key of partOrder) {
-    const { strategy, ...info } = infos.get(key)!
-    const base = { key, ...(info.layer ? { layer: info.layer } : {}), ...(info.media ? { media: info.media } : {}), strategy }
+    const info = infos.get(key)!
+    const base = { key, ...(info.layer ? { layer: info.layer } : {}), ...(info.media ? { media: info.media } : {}), strategy: info.strategy, ...loadFlags(info), ...(info.merged ? { merged: true as const } : {}), ...(info.auto ? { auto: info.auto } : {}), ...(interleaved.has(key) ? { interleavedWith: interleaved.get(key)! } : {}) }
     const css = builtCss.get(key)!
     const maxSize = getSizeLimit('maxSize', publicInfo(infos.get(key)!), options)
     const chunks = measureSize(css, options.sizeUnit) > maxSize
@@ -346,11 +422,67 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
     }))
   }
 
-  return { css: root.toString(), parts, layerOrder, warnings: [...new Set(warnings)], conflicts, kept }
+  return { css: root.toString(), parts, layerOrder, warnings: [...new Set(warnings)], conflicts, kept, forced, reordered }
+
+  /** `@layer base × @media (a)`, with `#2` for segments. */
+  function label(key: string): string {
+    const info = infos.get(key)
+    if (!info)
+      return 'the source file'
+    const segment = segments.has(key) ? ` ${key.slice(key.lastIndexOf('#'))}` : ''
+    return [info.layer && `@layer ${info.layer}`, info.media && `@media ${info.media}`].filter(Boolean).join(' × ') + segment
+  }
 
   /**
-   * Merges small media parts of the same layer group and load strategy into one part,
-   * loaded when any of their queries matches.
+   * For each segment `#2`, `#3`, ...: the parts that keep it apart from the previous segment of its
+   * part (they load after the previous segment and before this one).
+   */
+  function interleavedParts(segmentParts: Map<string, string>): Map<string, string[]> {
+    const { after } = partDependencies(movedLeaves, check)
+    const reaches = (from: string, to: string): boolean => {
+      const seen = new Set<string>()
+      const stack = [from]
+      while (stack.length > 0) {
+        const key = stack.pop()!
+        if (key === to)
+          return true
+        if (seen.has(key))
+          continue
+        seen.add(key)
+        stack.push(...(after.get(key) ?? []))
+      }
+      return false
+    }
+    const result = new Map<string, string[]>()
+    for (const [segment, part] of segmentParts) {
+      const n = Number(segment.slice(segment.lastIndexOf('#') + 1))
+      const previous = n === 2 ? part : `${part}#${n - 1}`
+      const between = [...(after.get(previous) ?? [])].filter(key => key !== segment && reaches(key, segment))
+      result.set(segment, [...new Set(between.map(label))])
+    }
+    return result
+  }
+
+  /** Pairs the `'property'` check keeps in source order and the final load order does not. */
+  function reorderedPairs(order: string[]): ReorderedPair[] {
+    const rank = (key: string) => order.indexOf(key)
+    const { after } = partDependencies(leaves, 'property')
+    const pairs = new Map<string, ReorderedPair>()
+    for (const [earlier, laterKeys] of after) {
+      for (const later of laterKeys) {
+        if (rank(earlier) > rank(later)) {
+          const pair = { earlier: label(earlier), later: label(later) }
+          pairs.set(JSON.stringify(pair), pair)
+        }
+      }
+    }
+    return [...pairs.values()]
+  }
+
+  /**
+   * Merges small media parts of the same layer group and load strategy (`js` flags included)
+   * into one part, loaded when any of their queries matches. Unless `mergeSmall` is `'strategy'`,
+   * only parts that load at the same widths are merged.
    */
   function mergeSmallParts(keys: string[]) {
     const groups = new Map<string, string[]>()
@@ -358,7 +490,13 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
       const info = infos.get(key)!
       if (!info.media)
         continue
-      const group = `${info.layer ?? ''}|${info.strategy}`
+      let group = `${info.layer ?? ''}|${info.strategy}|${info.renderBlocking ? 'b' : ''}${info.preload ? 'p' : ''}|${info.auto ?? ''}`
+      if (options.media.mergeSmall !== 'strategy') {
+        const widths = viewportSignature(info.media)
+        if (widths === undefined)
+          continue
+        group += `|${widths}`
+      }
       groups.set(group, [...(groups.get(group) ?? []), key])
     }
 
@@ -366,11 +504,13 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
       if (members.length < 2)
         continue
       const first = infos.get(members[0]!)!
-      const info: PartInfo & { strategy: LoadStrategy } = {
+      const info: PartState = {
         ...(first.layer ? { layer: first.layer } : {}),
         media: members.map(key => infos.get(key)!.media!).join(', '),
         merged: true,
         strategy: first.strategy,
+        ...loadFlags(first),
+        ...(first.auto ? { auto: first.auto } : {}),
       }
       const memberSet = new Set(members)
       const list = leaves.filter(leaf => memberSet.has(leaf.key))
@@ -392,11 +532,14 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
   /**
    * A part that stays in the source is loaded before every extracted part. When it used to
    * override an extracted part (`lg:p-8` after `sm:p-4`), it is extracted too, whatever its size.
+   *
+   * @returns key of each part extracted this way → keys of the extracted parts it used to override
    */
-  function extractOverriddenParts() {
+  function extractOverriddenParts(): Map<string, string[]> {
+    const forced = new Map<string, string[]>()
     if (extracted.size === 0)
-      return
-    const { firstAppearance, after } = partDependencies(leaves)
+      return forced
+    const { firstAppearance, after } = partDependencies(leaves, check)
     const kept = firstAppearance.filter(key => !extracted.has(key))
     let changed = true
     while (changed) {
@@ -408,12 +551,26 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
         }
       }
     }
+    for (const key of kept) {
+      if (extracted.has(key))
+        forced.set(key, [...extracted].filter(x => x !== key && after.get(x)?.has(key)))
+    }
+    return forced
   }
 }
 
 const MERGED_KEY_PREFIX = '\0merged:'
 
-function publicInfo({ strategy: _, ...info }: PartInfo & { strategy: LoadStrategy }): PartInfo {
+/**
+ * The widths at which a query matches, per media type, color scheme and pointer (see
+ * `getMediaMatch`), as a string; `undefined` when it uses a feature the evaluator does not know.
+ */
+function viewportSignature(query: string): string | undefined {
+  const { match, unknown } = getMediaMatch(query)
+  return unknown ? undefined : JSON.stringify(Object.keys(match).sort().map(env => match[env as keyof typeof match]))
+}
+
+function publicInfo({ strategy: _, renderBlocking: _b, preload: _p, auto: _a, ...info }: PartState): PartInfo {
   return info
 }
 

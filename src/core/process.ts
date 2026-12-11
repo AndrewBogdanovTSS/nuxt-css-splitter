@@ -3,19 +3,23 @@ import { getLayerGroup } from './layers'
 import { getPartFileName } from './naming'
 import { byteLength } from './size'
 import { splitCss } from './split'
-import type { KeptPart, ManifestPart, SplitManifest, SplitOptions } from './types'
+import type { AutoReason, ForcedPart, KeptPart, ManifestPart, ReorderedPair, SplitManifest, SplitOptions } from './types'
 
 export interface ProcessedFileReport {
   file: string
   originalSize: number
   transformedSize: number
   /** Sizes are UTF-8 bytes. */
-  parts: Array<{ file: string, size: number, layer?: string, media?: string, strategy: string, chunk?: [number, number] }>
+  parts: Array<{ file: string, size: number, layer?: string, media?: string, strategy: string, renderBlocking?: true, preload?: true, merged?: true, auto?: AutoReason, interleavedWith?: string[], chunk?: [number, number] }>
   warnings: string[]
   /** Cascade conflicts, formatted. */
   conflicts: string[]
   /** Parts left in the source because they are smaller than `minSize` (sizes in `sizeUnit`). */
   kept: KeptPart[]
+  /** Parts smaller than `minSize` extracted anyway to keep the cascade order (sizes in `sizeUnit`). */
+  forced: ForcedPart[]
+  /** `orderCheck: 'selector'`: pairs the `'property'` check would have kept in order, now loaded the other way round. */
+  reordered: ReorderedPair[]
   /** Named cascade layers of the source in order, with the group (file) they are extracted to. */
   layers: Array<{ name: string, group?: string }>
 }
@@ -61,7 +65,7 @@ export function processCssAssets(assets: Record<string, string>, options: Proces
 
     if (split.parts.length === 0) {
       if (split.warnings.length > 0 || split.kept.length > 0)
-        result.report.push({ file: fileName, originalSize: byteLength(source), transformedSize: byteLength(source), parts: [], warnings: split.warnings, conflicts: [], kept: split.kept, layers })
+        result.report.push({ file: fileName, originalSize: byteLength(source), transformedSize: byteLength(source), parts: [], warnings: split.warnings, conflicts: [], kept: split.kept, forced: split.forced, reordered: split.reordered, layers })
       continue
     }
 
@@ -74,6 +78,8 @@ export function processCssAssets(assets: Record<string, string>, options: Proces
       warnings: split.warnings,
       conflicts: split.conflicts.map(formatConflict),
       kept: split.kept,
+      forced: split.forced,
+      reordered: split.reordered,
       layers,
     }
 
@@ -86,6 +92,8 @@ export function processCssAssets(assets: Record<string, string>, options: Proces
         strategy: part.strategy,
         ...(part.media ? { media: part.media } : {}),
         ...(part.layer ? { layer: part.layer } : {}),
+        ...(part.renderBlocking ? { renderBlocking: true as const } : {}),
+        ...(part.preload ? { preload: true as const } : {}),
       })
 
       fileReport.parts.push({
@@ -94,6 +102,11 @@ export function processCssAssets(assets: Record<string, string>, options: Proces
         strategy: part.strategy,
         ...(part.media ? { media: part.media } : {}),
         ...(part.layer ? { layer: part.layer } : {}),
+        ...(part.renderBlocking ? { renderBlocking: true as const } : {}),
+        ...(part.preload ? { preload: true as const } : {}),
+        ...(part.merged ? { merged: true as const } : {}),
+        ...(part.auto ? { auto: part.auto } : {}),
+        ...(part.interleavedWith ? { interleavedWith: part.interleavedWith } : {}),
         ...(part.chunk ? { chunk: part.chunk } : {}),
       })
     }

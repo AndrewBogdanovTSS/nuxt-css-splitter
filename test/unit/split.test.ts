@@ -51,7 +51,7 @@ describe('splitCss: media', () => {
   })
 
   it('does not list small parts that are merged or extracted to keep the cascade', () => {
-    const merged = splitCss('@media (min-width:1000px){.a{color:blue}}@media (min-width:2000px){.b{color:blue}}', resolveSplitOptions({ minSize: 60, media: { mergeSmall: true } }))
+    const merged = splitCss('@media (min-width:1000px){.a{color:blue}}@media (min-width:2000px){.b{color:blue}}', resolveSplitOptions({ minSize: 60, media: { mergeSmall: 'strategy' } }))
     expect(merged.parts).toHaveLength(1)
     expect(merged.kept).toEqual([])
 
@@ -450,7 +450,7 @@ describe('size limits', () => {
     ].join('')
 
     it('merges small media parts into one part loaded on any of their queries', () => {
-      const r = split(css, { minSize: 100, media: { mergeSmall: true, overrides: [] } })
+      const r = split(css, { minSize: 100, media: { mergeSmall: 'strategy', overrides: [] } })
       expect(r.css).toBe('.a{color:red}')
       expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px), (min-width: 768px), print', '(min-width: 1024px)'])
       expect(r.parts[0]!.css).toBe(`@media (min-width:640px){${rule('.a', 2)}}@media (min-width:768px){${rule('.a', 2)}}@media print{${rule('.a', 2, 'p')}}`)
@@ -458,14 +458,14 @@ describe('size limits', () => {
     })
 
     it('does not merge parts of different load strategies', () => {
-      const r = split(css, { minSize: 80, media: { mergeSmall: true } })
+      const r = split(css, { minSize: 80, media: { mergeSmall: 'strategy' } })
       // `print` is loaded by `link`, alone it is too small and stays.
       expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px), (min-width: 768px)', '(min-width: 1024px)'])
       expect(r.css).toContain('@media print')
     })
 
     it('keeps the parts in the source when the merged part is still too small', () => {
-      const r = split(css, { minSize: 1000, media: { mergeSmall: true, overrides: [] } })
+      const r = split(css, { minSize: 1000, media: { mergeSmall: 'strategy', overrides: [] } })
       expect(r.parts).toHaveLength(0)
       expect(r.css).toBe(css)
     })
@@ -476,13 +476,13 @@ describe('size limits', () => {
         if (part.merged)
           seen.push(part.media!)
         return 100
-      }, media: { mergeSmall: true, overrides: [] } })
+      }, media: { mergeSmall: 'strategy', overrides: [] } })
       expect(seen).toEqual(['(min-width: 640px), (min-width: 768px), print'])
     })
 
     it('merges per layer group', () => {
       const layered = `@layer u{@media (min-width:1px){${rule('.a', 2)}}@media (min-width:2px){${rule('.a', 2)}}}@media (min-width:3px){${rule('.a', 2)}}@media (min-width:4px){${rule('.a', 2)}}`
-      const r = split(layered, { minSize: 70, layers: true, media: { mergeSmall: true } })
+      const r = split(layered, { minSize: 70, layers: true, media: { mergeSmall: 'strategy' } })
       expect(r.parts.map(p => [p.layer, p.media])).toEqual([
         ['u', '(min-width: 1px), (min-width: 2px)'],
         [undefined, '(min-width: 3px), (min-width: 4px)'],
@@ -491,7 +491,7 @@ describe('size limits', () => {
 
     it('orders the merged part with the other parts', () => {
       // `md` (big) overrides `sm` (small, merged), so the merged part is loaded first.
-      const r = split(`@media (min-width:640px){.a{padding:1px}}@media print{.b{padding:1px}}@media (min-width:768px){.a{padding:2px}${rule('.c', 20)}}`, { minSize: 60, media: { mergeSmall: true, overrides: [] } })
+      const r = split(`@media (min-width:640px){.a{padding:1px}}@media print{.b{padding:1px}}@media (min-width:768px){.a{padding:2px}${rule('.c', 20)}}`, { minSize: 60, media: { mergeSmall: 'strategy', overrides: [] } })
       expect(r.parts.map(p => p.media)).toEqual(['(min-width: 640px), print', '(min-width: 768px)'])
     })
   })

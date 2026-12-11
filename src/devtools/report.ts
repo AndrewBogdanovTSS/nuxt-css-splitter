@@ -3,7 +3,7 @@ import { gzipSync } from 'node:zlib'
 import { processCssAssets } from '../core/process'
 import type { ProcessOptions, ProcessResult } from '../core/process'
 import { byteLength } from '../core/size'
-import type { KeptPart, LoadStrategy, SizeUnit, SplitOptions } from '../core/types'
+import type { AutoReason, ForcedPart, KeptPart, LoadStrategy, ReorderedPair, SizeUnit, SplitOptions } from '../core/types'
 import { getMediaMatch } from './media'
 import type { MediaMatch } from './media'
 
@@ -19,6 +19,16 @@ export interface DevtoolsPart {
   layer?: string
   media?: string
   strategy: LoadStrategy
+  /** `js` parts: hold the first paint when they match while the page is loading. */
+  renderBlocking?: true
+  /** `js` parts: preloaded from the server HTML. */
+  preload?: true
+  /** Made of several small media parts (`media.mergeSmall`). */
+  merged?: true
+  /** `auto` strategy: why the strategy was picked. */
+  auto?: AutoReason
+  /** Segments `#2`, `#3`, ...: the parts that come between it and its previous segment in the source. */
+  interleavedWith?: string[]
   chunk?: [number, number]
   /** Widths at which `media` matches, per media type and color scheme. */
   match?: MediaMatch
@@ -41,6 +51,10 @@ export interface DevtoolsFile {
   parts: DevtoolsPart[]
   /** Parts left in the file because of `minSize` (sizes in `sizeUnit`). */
   kept: KeptPart[]
+  /** Parts smaller than `minSize` moved anyway to keep the cascade order (sizes in `sizeUnit`). */
+  forced?: ForcedPart[]
+  /** `orderCheck: 'selector'`: pairs the `'property'` check would have kept in order. */
+  reordered?: ReorderedPair[]
   layers: Array<{ name: string, group?: string }>
   warnings: string[]
   conflicts: string[]
@@ -127,6 +141,8 @@ export function createDevtoolsReport(result: ProcessResult, context: ReportConte
         }
       }),
       kept: report?.kept ?? [],
+      forced: report?.forced ?? [],
+      reordered: report?.reordered ?? [],
       layers: report?.layers ?? [],
       warnings: report?.warnings ?? [],
       conflicts: report?.conflicts ?? [],

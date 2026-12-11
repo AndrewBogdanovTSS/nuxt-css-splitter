@@ -53,7 +53,15 @@ When two parts interleave both ways, one of them is cut into segments, each one 
 @media (min-width: 640px) { .z { color: green } }
 ```
 
-becomes three files loaded in this order: `640px` (`.x`), `768px` (`.y`), `640px` (`.z`), so an element with `x y z` stays green.
+becomes three files loaded in this order: `640px` (`.x`), `768px` (`.y`), `640px` (`.z`), so an element with `x y z` stays green. The build report says why a segment has its own file (`own file: interleaved with @media (min-width: 768px) in the source`).
+
+Declarations under media queries that can never match together do not depend on each other: `(max-width: 767.9px)` and `(min-width: 768px)`, `(hover: hover)` and `(hover: none)`, `print` and `screen`. Their parts are not ordered, cut into segments or [moved despite `minSize`](#minsize) because of each other. The module compares width and height ranges (exact bounds, fractional pixels; `em` / `rem` only with `em` / `rem`), media types and discrete features (`hover`, `pointer`, `any-hover`, `any-pointer`, `prefers-color-scheme`, `prefers-reduced-motion`, `forced-colors`, `orientation`). Anything else, `not` included, counts as "may match together", so the check stays safe.
+
+#### `orderCheck: 'selector'`
+
+By default (`orderCheck: 'property'`) selectors are not compared, because different classes of one element override each other. With utility CSS this keeps many parts in order: UnoCSS outputs each of its layers (shortcuts, utilities, ...) as its own sequence of `@media` blocks, so a breakpoint often appears several times, interleaved with others, and becomes several files.
+
+`orderCheck: 'selector'` only orders declarations of rules with the same selector. Parts are fewer and bigger, and small parts stay in the source, but the result is **not safe**: an element with the shortcut `card` (`md:px-4`) and the utility `lt-lg:px-8` has `px-8` at 800px today; once the `md:` part loads after the `lt-lg:` part, it gets `px-4`. The [cascade check](#cascade-check) does not see it either, since it compares equal selectors. Use it only when a later layer never mixes with variant utilities of an earlier layer on one element, or when the layers are real CSS `@layer`s. The build report and the DevTools tab list every pair of parts the default check would have kept in order and that now loads the other way round (`⚠ order … @media (min-width: 768px) now loads after @media (max-width: 1023.9px)`).
 
 ## Setup
 
@@ -95,8 +103,14 @@ export default defineNuxtConfig({
       enabled: true,
       // 'js': loaded only when the query matches (saves bandwidth)
       // 'link': <link media="…">, the browser downloads it with a low priority, no JS needed
+      // 'auto': 'js' per part, render-blocking unless it only holds :hover rules (see "Layout shift")
       strategy: 'js',
+      // the first match wins, its missing fields come from `media`
       overrides: [{ match: 'print', strategy: 'link' }],
+      // js parts that match while the page loads hold the first paint (see "Layout shift")
+      renderBlocking: false,
+      // <link rel="preload" as="style" media="…"> for js parts in the server HTML
+      preload: false,
       // strings (substring), RegExps or functions, matched against the normalized query
       include: [],
       exclude: [/prefers-color-scheme/],
@@ -104,6 +118,7 @@ export default defineNuxtConfig({
       minSize: undefined,
       maxSize: undefined,
       // merge media parts smaller than minSize instead of keeping them in the source
+      // (true: parts loaded at the same widths, 'strategy': any parts of one load strategy)
       mergeSmall: false,
     },
 
@@ -123,6 +138,8 @@ export default defineNuxtConfig({
 
     // 'warn' | 'error' | false
     cascadeCheck: 'warn',
+    // 'property' | 'selector': which declarations keep parts in order (see "Order of parts")
+    orderCheck: 'property',
     // Also split the CSS of pages, layouts and lazy components (see "Async chunks").
     asyncChunks: false,
     // With asyncChunks: hold client-side navigation until the new page's matching parts are loaded.
@@ -148,6 +165,55 @@ export default defineNuxtConfig({
 | `blocking` | A regular `<link rel="stylesheet">` rendered right after the source. | Layers: you only want caching and deduplication. |
 | `async` | Inserted by the loader right away, does not block rendering. | Non-critical layers (may cause a flash of unstyled content). |
 | `idle` | Inserted by the loader in `requestIdleCallback`. | Animations, widgets below the fold. |
+
+### Layout shift: `renderBlocking` and `preload`
+
+A `js` part is inserted by a script, and browsers do not wait for a script-inserted stylesheet before the first paint. A matching part that changes the layout (`min-width` rules on desktops, `max-width` rules on phones) is applied after the first paint, which can cause a layout shift. Measured in headless Chromium, with the stylesheet answered after 2 s:
+
+| How the `<link>` reached `<head>` | First paint | CSS loaded |
+|---|---|---|
+| Parser (server HTML, `link` strategy) | 2108 ms | 2041 ms |
+| Script (`js` strategy) | 36 ms | 2022 ms |
+| Script + `blocking="render"` (`js` + `renderBlocking`) | 2032 ms | 2017 ms |
+
+Two options of the `js` strategy, for every media part or per override:
+
+```ts
+cssSplitter: {
+  media: {
+    overrides: [
+      { match: 'print', strategy: 'link' },
+      // width parts change the layout: block the first paint, download them early
+      { match: /width/, renderBlocking: true, preload: true },
+      // `(hover: hover)` parts only hold `:hover` rules: plain `js` is fine
+    ],
+  },
+}
+```
+
+- **`renderBlocking`**: the loader sets `blocking="render"` on a part that matches while the page is loading, so the first paint waits for it, like a stylesheet of the server HTML. A part that does not match is never downloaded. Parts inserted later (resize, rotation, lazy chunks with `asyncChunks`) never block. Browsers without `blocking` support (Firefox before 162, Firefox for Android, Safari before 18.2) apply the part after the first paint, as without the option: never worse than plain `js`.
+- **`preload`**: the server renders `<link rel="preload" as="style" href="…" media="…">` for the part, after the source link and its server-rendered parts. The browser's preload scanner starts the download while the HTML is parsed, and only for the parts whose `media` matches. The stylesheet the loader inserts reuses that response: `crossorigin` is copied from the source link, so the file is fetched once. Preload links are marked `data-css-splitter-preload`. No CSP nonce is needed on `<link>`.
+
+Which one to use:
+
+| Setup | First paint | Non-matching parts | Needs JS |
+|---|---|---|---|
+| `link` | waits for matching parts | downloaded at low priority | no |
+| `js` + `renderBlocking` + `preload` | waits for matching parts, shortest path | never downloaded | yes |
+| `js` + `renderBlocking` | waits for matching parts | never downloaded | yes |
+| `js` + `preload` | does not wait: a shorter shift window, not removed | never downloaded | yes |
+| `js` | does not wait | never downloaded | yes |
+
+#### `strategy: 'auto'`
+
+Not every part changes the layout. With `strategy: 'auto'` (for every media part, or in an override), the build looks at each part:
+
+- every rule has `:hover`, `:focus-visible` or `:active` in each of its selectors (UnoCSS `@hover:`, Tailwind `hover:` under `@media (hover: hover)`): the part cannot change the first paint and goes on plain `js`;
+- anything else (`:not(:hover)`, `@font-face`, a rule without interaction) goes on `js` + `renderBlocking`.
+
+`preload` still comes from the options. The report shows the choice (`[js, render-blocking, auto: layout]`, `[js, auto: interaction-only]`), the DevTools tab too.
+
+The build report shows the flags next to the strategy (`[js, render-blocking, preload]`) and sums, for a phone, a tablet, a laptop and a desktop, the gzip size of the CSS loaded with the app that is render-blocking, applied after the first paint and downloaded unused. The DevTools tab shows the same split at any width, with a mouse or on a touch screen (`hover` / `pointer` queries).
 
 ## Async chunks
 
@@ -175,6 +241,16 @@ A part smaller than `minSize` stays in its source file: an extra request for a f
 
 A part that stays in the source is loaded before every extracted part. So when a small part overrides an extracted part (`sm:p-4` is extracted, the small `lg:` part has `lg:p-8`), it is extracted anyway, whatever its size, and loaded after that part. The same [ordering rules](#order-of-parts) apply.
 
+Parts extracted to keep the cascade order ignore `minSize`. With utility CSS, where every breakpoint overrides the previous one, raising `minSize` often extracts the same parts: a change from 1024 to 8192 can leave the number of parts unchanged.
+
+`minSize` is compared with the size of one query, all its blocks of the file together. That part can still ship as several files: one per [segment](#order-of-parts) when its blocks interleave with other parts. The build report lists every part moved despite `minSize`, with the parts that forced it:
+
+```
+ℹ minSize _nuxt/entry.css: @media (width<=1023.9px) (3.40 kB < minSize 4.10 kB) moved anyway: it used to override @media (width>=768px), @media (hover: hover) and (pointer: fine), which are moved.
+```
+
+Left in the source, `(width<=1023.9px)` would load before those parts and lose to them where both match. The DevTools tab shows the same list (**Moved despite minSize**) next to the parts kept in the file. Parts whose queries can never match together do not force each other. To keep such a part in the source, exclude its query (`media.exclude`, which skips the order check for it, so check the result) or try [`orderCheck: 'selector'`](#ordercheck-selector).
+
 ```ts
 cssSplitter: {
   minSize: 2048,
@@ -195,14 +271,25 @@ The part is `{ layer?: string, media?: string, merged?: boolean }`, where `layer
 
 ### `media.mergeSmall`
 
-With `media.mergeSmall: true`, the media parts of a file that are smaller than `minSize` are merged into one part instead of staying in the source. Only parts of the same layer group and the same load strategy are merged:
+With `media.mergeSmall: true`, the media parts of a file that are smaller than `minSize` are merged instead of staying in the source, when they load at the same screen widths. The widths are compared with a mouse and on a touch screen, in light and dark mode, and in print, so no device downloads a merged part it would not have loaded before:
+
+- `(min-width: 768px)` and `(min-width: 48em)` are merged, `(max-width: 767.9px)` goes to another part;
+- `(hover: hover) and (pointer: fine)` and `(hover) and (pointer: fine)` are merged;
+- `(forced-colors: active)` and `(prefers-reduced-motion: reduce)` match at no width of a regular screen, so they are merged with each other: a device with one of these settings downloads the rules of both;
+- a query with a feature the module does not know (`(scan: interlace)`) is not merged.
+
+Only parts of the same layer group, the same load strategy and the same `renderBlocking` / `preload` flags are merged. Every rule keeps its own `@media` wrapper, so it only applies when its own query matches. When the merged part is still smaller than `minSize`, the parts stay in the source.
+
+With `mergeSmall: 'strategy'`, the devices the queries match do not matter, only the layer group, the load strategy and the flags:
 
 ```css
 @media (min-width: 640px) { .a { … } }  /* 60 B */
 @media (min-width: 768px) { .b { … } }  /* 80 B */
 ```
 
-becomes one file `entry.w-gte-640px-w-gte-768px.[hash].css`, loaded when `(min-width: 640px), (min-width: 768px)` matches. Every rule keeps its own `@media` wrapper, so `.b` still applies only from 768px on. A device between 640px and 768px downloads `.b` too, which is the price of the saved request. When the merged part is still smaller than `minSize`, the parts stay in the source.
+becomes one file `entry.w-gte-640px-w-gte-768px.[hash].css`, loaded when `(min-width: 640px), (min-width: 768px)` matches. `.b` still applies only from 768px on, but a device between 640px and 768px downloads it too, which is the price of the saved request. With utility CSS, `(max-width: 1440px)`, `(forced-colors: active)` and `(hover: hover) and (pointer: fine)` can end up in one part that phones and desktops both load. The build report lists the screen widths that load each merged part, with a mouse and on a touch screen (`merged, loaded at mouse: all widths, touch: 0-1440px`): a part loaded at every width saves nothing.
+
+> Before 0.4.0, `mergeSmall: true` merged by load strategy only. Set `mergeSmall: 'strategy'` to keep that behavior.
 
 ### `maxSize`
 
@@ -259,7 +346,7 @@ Moving a rule into a file that is loaded later can change which declaration wins
 .title { color: red } /* red always won, after the split blue wins on wide screens */
 ```
 
-The build report lists such declarations (`cascadeCheck: 'warn'`), or the build fails (`cascadeCheck: 'error'`). The check compares equal selectors in the same layer, it does not compute specificity. Mobile-first CSS (base styles first, `min-width` queries after) has no such conflicts.
+The build report lists such declarations (`cascadeCheck: 'warn'`), or the build fails (`cascadeCheck: 'error'`). The check compares equal selectors in the same layer, it does not compute specificity, and it skips rules whose media queries can never match together. Mobile-first CSS (base styles first, `min-width` queries after) has no such conflicts.
 
 ## Nuxt DevTools
 
@@ -271,11 +358,13 @@ In `nuxt dev`, Nuxt DevTools gets a **CSS Splitter** tab (also at `/__css-splitt
 For every CSS file it lists:
 
 - the parts: media query and / or layer, load strategy, file name, size and gzip size;
-- the parts kept in the file because they are smaller than `minSize`, with both sizes;
+- the parts kept in the file because they are smaller than `minSize`, with both sizes, and the parts moved despite `minSize`, with the parts that forced them;
+- why a segment has its own file, and why `strategy: 'auto'` picked a strategy;
+- with `orderCheck: 'selector'`, the pairs of parts the default check would have kept in order;
 - the cascade layers and the file (group) each one is extracted to;
 - warnings, such as a layer order that can not be declared at the top of the file, and [cascade conflicts](#cascade-check).
 
-A viewport slider (with `print` and `prefers-color-scheme: dark` toggles) shows which parts a screen of that width loads and how many kB it downloads, with and without the split. Media queries are evaluated by the module, not by the browser: a part whose query uses a feature it does not know is marked as such.
+A viewport slider (with `print`, touch screen and `prefers-color-scheme: dark` toggles) shows which parts a screen of that width loads, how many kB it downloads, with and without the split, and how many of them are render-blocking or applied after the first paint (see [Layout shift](#layout-shift-renderblocking-and-preload)). The phone and tablet presets switch to a touch screen (`hover: none`, `pointer: coarse`). Media queries are evaluated by the module, not by the browser: a part whose query uses a feature it does not know is marked as such.
 
 **Dev numbers are estimates.** Dev CSS is not chunked like production CSS: Rollup can group or name async chunks differently, and CSS shared by several pages counts for the first one only. UnoCSS and Tailwind generate CSS for the classes of the modules transformed so far, which the preview transforms, so the CSS is usually close to the build's but not identical. `minSize` / `maxSize` decisions near the limit can differ. Build the app for exact numbers.
 
