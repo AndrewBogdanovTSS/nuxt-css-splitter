@@ -43,11 +43,24 @@ async function open(viewport: { width: number, height: number }, delayed?: RegEx
   return { page, requests, violations }
 }
 
-/** `first-contentful-paint` and the `responseEnd` of the first resource matching `part`. */
+/**
+ * `first-contentful-paint` and the `responseEnd` of the first resource matching `part`.
+ * The paint entry can be recorded after `load` (macOS runners): it is awaited, up to 5 s.
+ */
 function getTimings(page: Page, part: RegExp) {
-  return page.evaluate((source) => {
+  return page.evaluate(async (source) => {
     const pattern = new RegExp(source)
-    const paint = performance.getEntriesByName('first-contentful-paint')[0]
+    const paint = await new Promise<PerformanceEntry | undefined>((resolve) => {
+      const timeout = setTimeout(() => resolve(undefined), 5000)
+      new PerformanceObserver((list, observer) => {
+        const entry = list.getEntriesByName('first-contentful-paint')[0]
+        if (entry) {
+          clearTimeout(timeout)
+          observer.disconnect()
+          resolve(entry)
+        }
+      }).observe({ type: 'paint', buffered: true })
+    })
     const resource = (performance.getEntriesByType('resource') as PerformanceResourceTiming[]).find(entry => pattern.test(entry.name))
     return { fcp: paint?.startTime, responseEnd: resource?.responseEnd }
   }, part.source)
