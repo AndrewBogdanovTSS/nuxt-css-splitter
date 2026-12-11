@@ -1,4 +1,4 @@
-import type { LayerSplitOptions, MediaSplitOptions, PartInfo, SizeLimit, SizeUnit, SplitOptions } from './types'
+import type { LayerSplitOptions, MediaSplitOptions, OrderCheck, PartInfo, SizeLimit, SizeUnit, SplitOptions } from './types'
 
 export const DEFAULT_MIN_SIZE = 1024
 
@@ -41,6 +41,18 @@ export interface UserSplitOptions {
   maxSize?: SizeLimit
   /** Unit of `minSize` / `maxSize`: UTF-8 bytes of the part file, or its gzip size. @default 'bytes' */
   sizeUnit?: SizeUnit
+  /**
+   * Which declarations keep two parts in load order (and make a part smaller than `minSize` move
+   * to a file anyway, see the report):
+   * - `'property'`: same property family, cascade layer and importance, whatever the selector;
+   * - `'selector'`: the same rules, plus the same selector. Fewer, bigger parts, but not safe:
+   *   different classes of one element can override each other across media queries and layers.
+   *
+   * Pairs under media queries that can never match together (`(width<768px)` / `(width>=768px)`)
+   * never depend on each other.
+   * @default 'property'
+   */
+  orderCheck?: OrderCheck
   media?: boolean | Partial<MediaSplitOptions>
   /** `true` splits every layer; `string[]` is a shorthand for `{ split: [...] }`. */
   layers?: boolean | string[] | Partial<LayerSplitOptions>
@@ -62,6 +74,7 @@ export function resolveSplitOptions(user: UserSplitOptions = {}): SplitOptions {
     minSize: user.minSize ?? DEFAULT_MIN_SIZE,
     maxSize: user.maxSize ?? Number.POSITIVE_INFINITY,
     sizeUnit: user.sizeUnit ?? 'bytes',
+    orderCheck: user.orderCheck ?? 'property',
     media: {
       ...mediaDefaults,
       ...media,

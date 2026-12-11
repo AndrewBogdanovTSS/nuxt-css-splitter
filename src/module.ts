@@ -12,6 +12,8 @@ import { setupDevtools } from './devtools/setup'
 import { getReportPath, writeBuildReport } from './devtools/storage'
 
 export type {
+  AutoReason,
+  ForcedPart,
   LayerSplitOptions,
   LayerStrategy,
   JsLoadFlags,
@@ -21,7 +23,9 @@ export type {
   MediaOverride,
   MediaSplitOptions,
   MediaStrategy,
+  OrderCheck,
   PartInfo,
+  ReorderedPair,
   SizeLimit,
   SizeUnit,
   SplitManifest,

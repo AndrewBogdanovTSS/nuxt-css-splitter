@@ -11,7 +11,16 @@ import type { CascadeConflict } from './cascade'
  */
 export type LoadStrategy = 'js' | 'link' | 'blocking' | 'async' | 'idle'
 
-export type MediaStrategy = Extract<LoadStrategy, 'js' | 'link'>
+/**
+ * Strategy of media parts: `js`, `link`, or `auto`, which picks per part from its CSS:
+ * - a part whose rules all apply on interaction only (every selector has `:hover`,
+ *   `:focus-visible` or `:active`) goes on `js`: it cannot change the first paint;
+ * - any other part goes on `js` with `renderBlocking`, so it is applied before the first paint.
+ */
+export type MediaStrategy = Extract<LoadStrategy, 'js' | 'link'> | 'auto'
+
+/** Why the `auto` strategy picked the strategy of a part. */
+export type AutoReason = 'interaction-only' | 'layout'
 export type LayerStrategy = Extract<LoadStrategy, 'blocking' | 'async' | 'idle'>
 
 export type MediaMatcher = string | RegExp | ((query: string) => boolean)
@@ -37,12 +46,24 @@ export interface MediaOverride extends JsLoadFlags {
   strategy?: MediaStrategy
 }
 
-/** Load strategy of a media part with its `js` flags (set only when `true`). */
+/** Load strategy of a media part with its `js` flags (set only when `true`). `auto` is resolved per part by the split. */
 export interface MediaLoad {
   strategy: MediaStrategy
   renderBlocking?: true
   preload?: true
 }
+
+/**
+ * Which declarations of two parts depend on each other (the later part has to load after
+ * the earlier one):
+ * - `'property'`: same property family, cascade layer and importance (selectors are not compared);
+ * - `'selector'`: the same, and the same selector. Not safe: different classes of one element
+ *   (`md:px-4` in a shortcut, `<lg:px-8` as a utility) can still override each other.
+ *
+ * In both modes, declarations under `@media` queries that can never match together do not depend
+ * on each other.
+ */
+export type OrderCheck = 'property' | 'selector'
 
 /** What a size limit is measured in. */
 export type SizeUnit = 'bytes' | 'gzip'
@@ -143,6 +164,8 @@ export interface SplitOptions {
   sizeUnit: SizeUnit
   /** Look for declarations whose winner changes because of the split. @default true */
   cascadeCheck?: boolean
+  /** Which declarations keep two parts in order, see {@link OrderCheck}. @default 'property' */
+  orderCheck?: OrderCheck
   media: MediaSplitOptions
   layers: LayerSplitOptions
 }
@@ -163,6 +186,13 @@ export interface SplitPart {
   preload?: true
   /** Made of several small media parts (`media.mergeSmall`). */
   merged?: true
+  /** `auto` strategy: why the strategy was picked. */
+  auto?: AutoReason
+  /**
+   * Segments `#2`, `#3`, ...: the parts the segment was cut from its previous segment for (they
+   * come between the two in the source and have to load between them), as labels (`@media (a)`).
+   */
+  interleavedWith?: string[]
   css: string
   /** `[index, count]` (1-based) when a part bigger than `maxSize` was split into several files. */
   chunk?: [index: number, count: number]
@@ -181,6 +211,29 @@ export interface SplitResult {
   conflicts: CascadeConflict[]
   /** Parts that could be extracted but stay in the source because they are smaller than `minSize`. */
   kept: KeptPart[]
+  /** Parts smaller than `minSize` that are extracted anyway, to keep the cascade order. */
+  forced: ForcedPart[]
+  /**
+   * `orderCheck: 'selector'` only: pairs of parts that the `'property'` check would have kept in
+   * source order, and that are now loaded the other way round (`earlier` loads after `later`).
+   * Labels such as `@media (a)`; a part that stays in the source loads before every extracted part.
+   */
+  reordered: ReorderedPair[]
+}
+
+/** A part smaller than its `minSize` that is extracted to keep the cascade order. */
+export interface ForcedPart extends KeptPart {
+  /**
+   * The extracted parts it used to override (labels such as `@media (width>=768px)`): staying in
+   * the source, it would load before them.
+   */
+  by: string[]
+}
+
+/** See `SplitResult.reordered`. */
+export interface ReorderedPair {
+  earlier: string
+  later: string
 }
 
 /** A part left in its source file because it is smaller than its `minSize`. */

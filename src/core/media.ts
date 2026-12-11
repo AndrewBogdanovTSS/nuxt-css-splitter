@@ -32,16 +32,20 @@ export function isMediaSelected(query: string, options: MediaSplitOptions): bool
 
 /**
  * Load strategy of a media query: the first matching override, its missing fields taken from
- * `media`. `renderBlocking` / `preload` are only set for the `js` strategy.
+ * `media`. `renderBlocking` / `preload` are only set for the `js` strategy, `preload` for `auto` too
+ * (`auto` decides `renderBlocking` per part).
  */
 export function getMediaLoad(query: string, options: MediaSplitOptions): MediaLoad {
   const override = options.overrides.find(o => matchesMedia(query, o.match))
   const strategy = override?.strategy ?? options.strategy
+  const preload = (override?.preload ?? options.preload) ? { preload: true as const } : {}
+  if (strategy === 'auto')
+    return { strategy, ...preload }
   if (strategy !== 'js')
     return { strategy }
   return {
     strategy,
     ...((override?.renderBlocking ?? options.renderBlocking) ? { renderBlocking: true as const } : {}),
-    ...((override?.preload ?? options.preload) ? { preload: true as const } : {}),
+    ...preload,
   }
 }

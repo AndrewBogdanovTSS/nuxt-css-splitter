@@ -10,9 +10,9 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1000).toFixed(2)} kB`
 }
 
-/** `[js, render-blocking, preload]` */
-export function formatStrategy(part: { strategy: string, renderBlocking?: boolean, preload?: boolean }): string {
-  return [part.strategy, part.renderBlocking && 'render-blocking', part.preload && 'preload'].filter(Boolean).join(', ')
+/** `[js, render-blocking, preload]`, `[js, auto: interaction-only]` */
+export function formatStrategy(part: { strategy: string, renderBlocking?: boolean, preload?: boolean, auto?: string }): string {
+  return [part.strategy, part.renderBlocking && 'render-blocking', part.preload && 'preload', part.auto && `auto: ${part.auto}`].filter(Boolean).join(', ')
 }
 
 function formatRanges(ranges: WidthRanges): string {
@@ -35,6 +35,13 @@ export function formatMergedWidths(media: string): string {
   return `mouse: ${formatRanges(mouse.ranges)}, touch: ${formatRanges(touch.ranges)}${unknown}`
 }
 
+/** `@media (a) (3.40 kB < minSize 4.10 kB) moved anyway: it used to override @media (b), which is moved.` */
+export function formatForced(part: { layer?: string, media?: string, size: number, minSize: number, by: string[] }): string {
+  const label = [part.layer && `@layer ${part.layer}`, part.media && `@media ${part.media}`].filter(Boolean).join(' × ')
+  const by = part.by.join(', ')
+  return `${label} (${formatBytes(part.size)} < minSize ${formatBytes(part.minSize)}) moved anyway: it used to override ${by}, ${part.by.length > 1 ? 'which are' : 'which is'} moved.`
+}
+
 export function formatReport(report: ProcessedFileReport[]): string {
   const lines: string[] = []
 
@@ -49,10 +56,17 @@ export function formatReport(report: ProcessedFileReport[]): string {
         const label = [part.layer && `@layer ${part.layer}`, part.media && `@media ${part.media}`].filter(Boolean).join(' × ')
           + (part.chunk ? ` (${part.chunk[0]}/${part.chunk[1]})` : '')
         lines.push(`  ${branch} ${colors.cyan(label)} ${colors.gray(part.file)} ${colors.yellow(formatBytes(part.size))} ${colors.gray(`[${formatStrategy(part)}]`)}`)
+        const indent = `  ${colors.gray(last ? '  ' : '│ ')}   `
         if (part.merged && part.media)
-          lines.push(`  ${colors.gray(last ? '  ' : '│ ')}   ${colors.gray(`merged, loaded at ${formatMergedWidths(part.media)}`)}`)
+          lines.push(indent + colors.gray(`merged, loaded at ${formatMergedWidths(part.media)}`))
+        if (part.interleavedWith?.length)
+          lines.push(indent + colors.gray(`own file: interleaved with ${part.interleavedWith.join(', ')} in the source`))
       })
     }
+    for (const part of file.forced)
+      lines.push(`  ${colors.blue('ℹ minSize')} ${colors.gray(file.file)}: ${formatForced(part)}`)
+    for (const pair of file.reordered)
+      lines.push(`  ${colors.yellow('⚠ order')} ${colors.gray(file.file)}: ${pair.earlier} now loads after ${pair.later} (orderCheck: 'selector')`)
     for (const warning of file.warnings)
       lines.push(`  ${colors.yellow('⚠')} ${colors.gray(file.file)}: ${warning}`)
     for (const conflict of file.conflicts)

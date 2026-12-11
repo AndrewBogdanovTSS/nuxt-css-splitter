@@ -124,6 +124,10 @@ function phase(part) {
 function strategyLabel(part) {
   return [part.strategy, part.renderBlocking && 'render-blocking', part.preload && 'preload'].filter(Boolean).join(' + ');
 }
+var AUTO_TEXT = {
+  'interaction-only': 'auto: every rule needs :hover, :focus-visible or :active, so it cannot change the first paint',
+  layout: 'auto: some rules apply without interaction, so the part holds the first paint',
+};
 var STATUS_TEXT = {
   loaded: 'loaded at this width',
   link: 'downloaded at low priority, does not apply',
@@ -202,8 +206,9 @@ function renderParts(file) {
   var rows = file.parts.map(function (part) {
     var s = status(part);
     return '<tr class="' + (s === 'off' ? 'off' : '') + '">' +
-      '<td><span class="dot c-' + s + '" title="' + esc(STATUS_TEXT[s]) + '"></span>' + esc(label(part)) + '</td>' +
-      '<td><span class="badge" title="' + esc(STRATEGY_TEXT[strategyLabel(part).replace(' + preload', '')] || '') + (part.preload ? ', preloaded from the server HTML' : '') + '">' + esc(strategyLabel(part)) + '</span></td>' +
+      '<td><span class="dot c-' + s + '" title="' + esc(STATUS_TEXT[s]) + '"></span>' + esc(label(part)) +
+      (part.interleavedWith && part.interleavedWith.length ? '<div class="muted small">own file: interleaved with ' + esc(part.interleavedWith.join(', ')) + ' in the source</div>' : '') + '</td>' +
+      '<td><span class="badge" title="' + esc(STRATEGY_TEXT[strategyLabel(part).replace(' + preload', '')] || '') + (part.preload ? ', preloaded from the server HTML' : '') + (part.auto ? '. ' + AUTO_TEXT[part.auto] : '') + '">' + esc(strategyLabel(part)) + (part.auto ? ' (auto)' : '') + '</span></td>' +
       '<td class="mono muted">' + esc(part.file.split('/').pop()) + '</td>' +
       '<td class="num">' + bytes(part.size) + '</td><td class="num">' + bytes(part.gzip) + '</td></tr>';
   }).join('');
@@ -226,6 +231,19 @@ function renderFile(file, report) {
         return '<tr><td>' + esc(label(part)) + '</td><td><span class="badge">' + esc(part.strategy) + '</span></td>' +
           '<td class="muted">' + limit(part.size, report.sizeUnit) + ' is smaller than minSize ' + limit(part.minSize, report.sizeUnit) + '</td></tr>';
       }).join('') + '</tbody></table>';
+  }
+  if (file.forced && file.forced.length) {
+    html += '<h3>Moved despite minSize</h3><table><thead><tr><th>Part</th><th>Strategy</th><th>Reason</th></tr></thead><tbody>' +
+      file.forced.map(function (part) {
+        return '<tr><td>' + esc(label(part)) + '</td><td><span class="badge">' + esc(part.strategy) + '</span></td>' +
+          '<td class="muted">' + limit(part.size, report.sizeUnit) + ' is smaller than minSize ' + limit(part.minSize, report.sizeUnit) +
+          ', but it used to override ' + esc(part.by.join(', ')) + ': left in the file, it would load before ' + (part.by.length > 1 ? 'them' : 'it') + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+  if (file.reordered && file.reordered.length) {
+    html += '<h3>Order relaxed by orderCheck: &quot;selector&quot; (' + file.reordered.length + ' pair' + (file.reordered.length > 1 ? 's' : '') + ')</h3>' +
+      '<p class="muted small">The default &quot;property&quot; check would have kept these parts in source order. Different classes of one element can still override each other across them.</p>' +
+      '<ul class="plain warn mono">' + file.reordered.map(function (pair) { return '<li>' + esc(pair.earlier) + ' now loads after ' + esc(pair.later) + '</li>'; }).join('') + '</ul>';
   }
   if (file.layers.length) {
     html += '<h3>Cascade layers</h3><div class="chips">' + file.layers.map(function (layer) {
