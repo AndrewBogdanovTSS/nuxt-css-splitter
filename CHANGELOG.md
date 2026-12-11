@@ -1,6 +1,36 @@
 # Changelog
 
 
+## v0.4.0
+
+[compare changes](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/compare/v0.3.0...v0.4.0)
+
+### ⚠️ Breaking changes
+
+- `media.mergeSmall: true` only merges small media parts that load at the same screen widths (with a mouse and on a touch screen, light and dark, and in print), so no device downloads more than without merging. Set `mergeSmall: 'strategy'` to merge by load strategy only, as before ([#29](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/pull/29))
+
+### 🚀 Enhancements
+
+- `media.renderBlocking` (also per override): a `js` part that matches while the page loads holds the first paint (`blocking="render"`), like a stylesheet of the server HTML, and a part that does not match is still never downloaded. Later inserts (resize, rotation, lazy chunks) never block ([#29](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/pull/29))
+- `media.preload` (also per override): `<link rel="preload" as="style" media="…">` for `js` parts in the server HTML, so a matching part downloads while the HTML is parsed ([#29](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/pull/29))
+- `media.strategy: 'auto'`: parts whose rules only apply on `:hover`, `:focus-visible` or `:active` go on `js`, the others on `js` + `renderBlocking` ([#29](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/pull/29))
+- `orderCheck: 'selector'` (opt-in, not safe): only declarations of rules with the same selector keep parts in order, for fewer and bigger parts. The report lists the pairs of parts that now load in another order ([#29](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/pull/29))
+- The build report sums, for a phone, a tablet, a laptop and a desktop, the CSS loaded with the app that is render-blocking, applied after the first paint and downloaded unused. The DevTools tab shows the same at any width, with a mouse or on a touch screen ([#29](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/pull/29))
+- The build report and the DevTools tab list the parts moved despite `minSize` with the parts that forced them, why a segment has its own file, and the widths that load each merged part ([#29](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/pull/29))
+
+### 🩹 Fixes
+
+- Parts under media queries that can never match together (`(max-width: 767.9px)` and `(min-width: 768px)`, `hover: hover` and `hover: none`, `print` and `screen`) no longer depend on each other: fewer segments, fewer small parts moved despite `minSize`, and no cascade warnings between them ([#29](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/pull/29))
+- Merged parts only combine parts with the same `renderBlocking` / `preload` flags ([#29](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/pull/29))
+
+### 📖 Documentation
+
+- README: a "Layout shift" section with measurements and browser support of `blocking="render"`, `orderCheck`, the `auto` strategy, and how `minSize` applies to parts split into segments ([#29](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/pull/29))
+
+### ❤️ Contributors
+
+- AndrewBogdanovTSS <andrewbogdanov@ukr.net>
+
 ## v0.3.0
 
 [compare changes](https://github.com/AndrewBogdanovTSS/nuxt-css-splitter/compare/v0.2.0...v0.3.0)
