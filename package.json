@@ -88,7 +88,7 @@
     "playwright-core": "1.65.2",
     "publint": "^0.3.25",
     "tailwindcss": "^4.3.5",
-    "typescript": "^6.0.3",
+    "typescript": "^7.0.0",
     "unocss": "^66.13.1",
     "vite": "^8.4.1",
     "vitest": "^5.0.3",
