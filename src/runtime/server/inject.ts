@@ -2,6 +2,8 @@ export interface ServerManifestPart {
   file: string
   strategy: string
   media?: string
+  renderBlocking?: boolean
+  preload?: boolean
 }
 
 export type ServerManifest = Record<string, ServerManifestPart[]>
@@ -64,6 +66,8 @@ export interface TransformHeadOptions {
 /**
  * Rewrites the `<head>` chunks of a rendered page:
  * - parts loaded by `link` / `blocking` strategies are rendered right after their source `<link>`;
+ * - `js` parts with `preload` get a `<link rel="preload" as="style" media="...">` after those parts
+ *   (marked `data-css-splitter-preload`), so the browser fetches the matching ones while parsing;
  * - source links get `data-css-split`, so the loader knows those parts are already there;
  * - the loader is inserted before the first stylesheet (or at the end of the head).
  */
@@ -103,7 +107,7 @@ export function transformHead(head: string[], options: TransformHeadOptions): st
     const sourceMedia = getAttr(tag, 'media')?.trim()
     const media = (part: ServerManifestPart) => combineMedia(
       sourceMedia && sourceMedia.toLowerCase() !== 'all' ? sourceMedia : '',
-      part.strategy === 'link' ? part.media : undefined,
+      part.strategy === 'link' || part.strategy === 'js' ? part.media : undefined,
     )
     const rel = getAttr(tag, 'rel')!
     const title = getAttr(tag, 'title')
@@ -111,15 +115,21 @@ export function transformHead(head: string[], options: TransformHeadOptions): st
     // Every source gets its own parts, even when another source rendered the same file:
     // its position in the cascade matters.
     let parts = ''
+    let preloads = ''
     for (const part of manifest[key]!) {
-      if (!SERVER_STRATEGIES.has(part.strategy))
-        continue
       const partMedia = media(part)
-      parts += `<link rel="${escapeAttr(rel)}" href="${escapeAttr(base + part.file)}"${partMedia ? ` media="${escapeAttr(partMedia)}"` : ''}${title ? ` title="${escapeAttr(title)}"` : ''}${crossorigin} data-css-splitter>`
+      const mediaAttr = partMedia ? ` media="${escapeAttr(partMedia)}"` : ''
+      if (SERVER_STRATEGIES.has(part.strategy))
+        parts += `<link rel="${escapeAttr(rel)}" href="${escapeAttr(base + part.file)}"${mediaAttr}${title ? ` title="${escapeAttr(title)}"` : ''}${crossorigin} data-css-splitter>`
+      // An alternate style sheet is not applied, nothing to preload. The loader's link reuses the
+      // response only when `crossorigin` is the same, so it is copied from the source.
+      else if (part.preload && part.strategy === 'js' && !/\balternate\b/i.test(rel))
+        preloads += `<link rel="preload" as="style" href="${escapeAttr(base + part.file)}"${mediaAttr}${crossorigin} data-css-splitter-preload>`
     }
 
+    // Preloads go after the server parts: the loader reads those right after the source.
     const marked = tag.replace(/^<link\b/i, '<link data-css-split')
-    return prefix + marked + parts
+    return prefix + marked + parts + preloads
   }))
 
   if (!loaderInserted)

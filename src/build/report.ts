@@ -1,10 +1,38 @@
 import { colors } from 'consola/utils'
-import type { ProcessedFileReport } from '../core/process'
+import { DEFAULT_HEIGHT, getWidthRanges } from '../devtools/media'
+import type { WidthRanges } from '../devtools/media'
+import { VIEWPORTS, getViewportTotals, memoSize } from './viewports'
+import type { ProcessResult, ProcessedFileReport } from '../core/process'
 
 function formatBytes(bytes: number): string {
   if (Math.abs(bytes) < 1000)
     return `${bytes} B`
   return `${(bytes / 1000).toFixed(2)} kB`
+}
+
+/** `[js, render-blocking, preload]` */
+export function formatStrategy(part: { strategy: string, renderBlocking?: boolean, preload?: boolean }): string {
+  return [part.strategy, part.renderBlocking && 'render-blocking', part.preload && 'preload'].filter(Boolean).join(', ')
+}
+
+function formatRanges(ranges: WidthRanges): string {
+  if (ranges.length === 0)
+    return 'none'
+  if (ranges.length === 1 && ranges[0]![0] === 0 && ranges[0]![1] === null)
+    return 'all widths'
+  return ranges.map(([from, to]) => to === null ? `${from}px+` : `${from}-${to}px`).join(', ')
+}
+
+/**
+ * Screen widths that load a merged part, with a mouse and on a touch screen:
+ * `mouse: all widths, touch: 0-1440px`. A merged part that loads everywhere saves nothing.
+ */
+export function formatMergedWidths(media: string): string {
+  const env = { type: 'screen' as const, colorScheme: 'light' as const, height: DEFAULT_HEIGHT }
+  const mouse = getWidthRanges(media, { ...env, pointer: 'fine' })
+  const touch = getWidthRanges(media, { ...env, pointer: 'coarse' })
+  const unknown = mouse.unknown || touch.unknown ? ' (some features unknown, the browser decides)' : ''
+  return `mouse: ${formatRanges(mouse.ranges)}, touch: ${formatRanges(touch.ranges)}${unknown}`
 }
 
 export function formatReport(report: ProcessedFileReport[]): string {
@@ -16,10 +44,13 @@ export function formatReport(report: ProcessedFileReport[]): string {
       const ratio = file.originalSize ? (diff / file.originalSize * 100).toFixed(1) : '0'
       lines.push(`${colors.bold(file.file)} ${colors.yellow(formatBytes(file.originalSize))} → ${colors.green(formatBytes(file.transformedSize))} ${colors.gray(`(${ratio}%)`)}`)
       file.parts.forEach((part, index) => {
-        const branch = colors.gray(index === file.parts.length - 1 ? '└─' : '├─')
+        const last = index === file.parts.length - 1
+        const branch = colors.gray(last ? '└─' : '├─')
         const label = [part.layer && `@layer ${part.layer}`, part.media && `@media ${part.media}`].filter(Boolean).join(' × ')
           + (part.chunk ? ` (${part.chunk[0]}/${part.chunk[1]})` : '')
-        lines.push(`  ${branch} ${colors.cyan(label)} ${colors.gray(part.file)} ${colors.yellow(formatBytes(part.size))} ${colors.gray(`[${part.strategy}]`)}`)
+        lines.push(`  ${branch} ${colors.cyan(label)} ${colors.gray(part.file)} ${colors.yellow(formatBytes(part.size))} ${colors.gray(`[${formatStrategy(part)}]`)}`)
+        if (part.merged && part.media)
+          lines.push(`  ${colors.gray(last ? '  ' : '│ ')}   ${colors.gray(`merged, loaded at ${formatMergedWidths(part.media)}`)}`)
       })
     }
     for (const warning of file.warnings)
@@ -28,5 +59,26 @@ export function formatReport(report: ProcessedFileReport[]): string {
       lines.push(`  ${colors.yellow('⚠ cascade')} ${colors.gray(file.file)}: ${conflict}`)
   }
 
+  return lines.join('\n')
+}
+
+/**
+ * gzip size of the CSS loaded with the app at a few viewports: applied before the first paint,
+ * applied by the loader (possibly after it), downloaded at low priority without applying.
+ * `css`: every CSS file of the bundle before the split; `initial`: the files loaded with the app.
+ */
+export function formatViewportSummary(result: ProcessResult, css: Record<string, string>, initial: string[]): string {
+  if (initial.length === 0)
+    return ''
+  const size = memoSize()
+  const lines = [colors.bold('Initial CSS per viewport (gzip):')]
+  for (const viewport of VIEWPORTS) {
+    const totals = getViewportTotals(result, css, initial, viewport, size)
+    const name = `${viewport.name} ${viewport.width}px${viewport.pointer === 'coarse' ? ' touch' : ''}`.padEnd(20)
+    lines.push(`  ${name} ${colors.green(formatBytes(totals.blocking))} render-blocking`
+      + `, ${colors.yellow(formatBytes(totals['after-paint']))} after first paint`
+      + (totals['low-priority'] ? `, ${formatBytes(totals['low-priority'])} downloaded unused` : '')
+      + colors.gray(`, ${formatBytes(totals.off)} not loaded`))
+  }
   return lines.join('\n')
 }

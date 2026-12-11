@@ -19,6 +19,12 @@ export interface DevtoolsPart {
   layer?: string
   media?: string
   strategy: LoadStrategy
+  /** `js` parts: hold the first paint when they match while the page is loading. */
+  renderBlocking?: true
+  /** `js` parts: preloaded from the server HTML. */
+  preload?: true
+  /** Made of several small media parts (`media.mergeSmall`). */
+  merged?: true
   chunk?: [number, number]
   /** Widths at which `media` matches, per media type and color scheme. */
   match?: MediaMatch

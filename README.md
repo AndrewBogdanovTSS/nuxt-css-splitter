@@ -96,7 +96,12 @@ export default defineNuxtConfig({
       // 'js': loaded only when the query matches (saves bandwidth)
       // 'link': <link media="…">, the browser downloads it with a low priority, no JS needed
       strategy: 'js',
+      // the first match wins, its missing fields come from `media`
       overrides: [{ match: 'print', strategy: 'link' }],
+      // js parts that match while the page loads hold the first paint (see "Layout shift")
+      renderBlocking: false,
+      // <link rel="preload" as="style" media="…"> for js parts in the server HTML
+      preload: false,
       // strings (substring), RegExps or functions, matched against the normalized query
       include: [],
       exclude: [/prefers-color-scheme/],
@@ -149,6 +154,46 @@ export default defineNuxtConfig({
 | `async` | Inserted by the loader right away, does not block rendering. | Non-critical layers (may cause a flash of unstyled content). |
 | `idle` | Inserted by the loader in `requestIdleCallback`. | Animations, widgets below the fold. |
 
+### Layout shift: `renderBlocking` and `preload`
+
+A `js` part is inserted by a script, and browsers do not wait for a script-inserted stylesheet before the first paint. A matching part that changes the layout (`min-width` rules on desktops, `max-width` rules on phones) is applied after the first paint, which can cause a layout shift. Measured in headless Chromium, with the stylesheet answered after 2 s:
+
+| How the `<link>` reached `<head>` | First paint | CSS loaded |
+|---|---|---|
+| Parser (server HTML, `link` strategy) | 2108 ms | 2041 ms |
+| Script (`js` strategy) | 36 ms | 2022 ms |
+| Script + `blocking="render"` (`js` + `renderBlocking`) | 2032 ms | 2017 ms |
+
+Two options of the `js` strategy, for every media part or per override:
+
+```ts
+cssSplitter: {
+  media: {
+    overrides: [
+      { match: 'print', strategy: 'link' },
+      // width parts change the layout: block the first paint, download them early
+      { match: /width/, renderBlocking: true, preload: true },
+      // `(hover: hover)` parts only hold `:hover` rules: plain `js` is fine
+    ],
+  },
+}
+```
+
+- **`renderBlocking`**: the loader sets `blocking="render"` on a part that matches while the page is loading, so the first paint waits for it, like a stylesheet of the server HTML. A part that does not match is never downloaded. Parts inserted later (resize, rotation, lazy chunks with `asyncChunks`) never block. Browsers without `blocking` support (Firefox before 162, Firefox for Android, Safari before 18.2) apply the part after the first paint, as without the option: never worse than plain `js`.
+- **`preload`**: the server renders `<link rel="preload" as="style" href="…" media="…">` for the part, after the source link and its server-rendered parts. The browser's preload scanner starts the download while the HTML is parsed, and only for the parts whose `media` matches. The stylesheet the loader inserts reuses that response: `crossorigin` is copied from the source link, so the file is fetched once. Preload links are marked `data-css-splitter-preload`. No CSP nonce is needed on `<link>`.
+
+Which one to use:
+
+| Setup | First paint | Non-matching parts | Needs JS |
+|---|---|---|---|
+| `link` | waits for matching parts | downloaded at low priority | no |
+| `js` + `renderBlocking` + `preload` | waits for matching parts, shortest path | never downloaded | yes |
+| `js` + `renderBlocking` | waits for matching parts | never downloaded | yes |
+| `js` + `preload` | does not wait: a shorter shift window, not removed | never downloaded | yes |
+| `js` | does not wait | never downloaded | yes |
+
+The build report shows the flags next to the strategy (`[js, render-blocking, preload]`) and sums, for a phone, a tablet, a laptop and a desktop, the gzip size of the CSS loaded with the app that is render-blocking, applied after the first paint and downloaded unused. The DevTools tab shows the same split at any width, with a mouse or on a touch screen (`hover` / `pointer` queries).
+
 ## Async chunks
 
 Nuxt loads pages, layouts and lazy components (`<LazyFoo>`, `defineAsyncComponent`) on demand, and Vite gives each of them its own CSS file. By default (`asyncChunks: false`) these files are left as they are, and only the CSS that is loaded with the app is split: global CSS (`css: [...]`), Tailwind CSS, UnoCSS, the styles of `app.vue` and of the components it imports.
@@ -174,6 +219,8 @@ Sizes are measured on the file a part would become (wrappers such as `@media`, `
 A part smaller than `minSize` stays in its source file: an extra request for a few rules costs more than it saves.
 
 A part that stays in the source is loaded before every extracted part. So when a small part overrides an extracted part (`sm:p-4` is extracted, the small `lg:` part has `lg:p-8`), it is extracted anyway, whatever its size, and loaded after that part. The same [ordering rules](#order-of-parts) apply.
+
+Parts extracted to keep the cascade order ignore `minSize`. With utility CSS, where every breakpoint overrides the previous one, raising `minSize` often extracts the same parts: a change from 1024 to 8192 can leave the number of parts unchanged.
 
 ```ts
 cssSplitter: {
@@ -203,6 +250,8 @@ With `media.mergeSmall: true`, the media parts of a file that are smaller than `
 ```
 
 becomes one file `entry.w-gte-640px-w-gte-768px.[hash].css`, loaded when `(min-width: 640px), (min-width: 768px)` matches. Every rule keeps its own `@media` wrapper, so `.b` still applies only from 768px on. A device between 640px and 768px downloads `.b` too, which is the price of the saved request. When the merged part is still smaller than `minSize`, the parts stay in the source.
+
+Only the load strategy decides what is merged, not the devices the queries match. `(max-width: 1440px)`, `(forced-colors: active)` and `(hover: hover) and (pointer: fine)` can end up in one part that phones and desktops both load. The build report lists the screen widths that load each merged part, with a mouse and on a touch screen (`merged, loaded at mouse: all widths, touch: 0-1440px`): a part loaded at every width saves nothing. Parts with different `renderBlocking` / `preload` flags are not merged.
 
 ### `maxSize`
 
@@ -275,7 +324,7 @@ For every CSS file it lists:
 - the cascade layers and the file (group) each one is extracted to;
 - warnings, such as a layer order that can not be declared at the top of the file, and [cascade conflicts](#cascade-check).
 
-A viewport slider (with `print` and `prefers-color-scheme: dark` toggles) shows which parts a screen of that width loads and how many kB it downloads, with and without the split. Media queries are evaluated by the module, not by the browser: a part whose query uses a feature it does not know is marked as such.
+A viewport slider (with `print`, touch screen and `prefers-color-scheme: dark` toggles) shows which parts a screen of that width loads, how many kB it downloads, with and without the split, and how many of them are render-blocking or applied after the first paint (see [Layout shift](#layout-shift-renderblocking-and-preload)). The phone and tablet presets switch to a touch screen (`hover: none`, `pointer: coarse`). Media queries are evaluated by the module, not by the browser: a part whose query uses a feature it does not know is marked as such.
 
 **Dev numbers are estimates.** Dev CSS is not chunked like production CSS: Rollup can group or name async chunks differently, and CSS shared by several pages counts for the first one only. UnoCSS and Tailwind generate CSS for the classes of the modules transformed so far, which the preview transforms, so the CSS is usually close to the build's but not identical. `minSize` / `maxSize` decisions near the limit can differ. Build the app for exact numbers.
 

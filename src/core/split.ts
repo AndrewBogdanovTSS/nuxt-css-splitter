@@ -4,7 +4,7 @@ import type { AtRule, ChildNode, Container, Root } from 'postcss'
 import { findCascadeConflicts } from './cascade'
 import { collectLayerOrder, getLayerBlockName, getLayerGroup, getLayerOrderHazard } from './layers'
 import { orderParts, partDependencies, splitCycles } from './order'
-import { getMediaStrategy, isMediaSelected, normalizeMediaQuery } from './media'
+import { getMediaLoad, isMediaSelected, normalizeMediaQuery } from './media'
 import { getSizeLimit } from './options'
 import { byteLength, measureSize } from './size'
 import type { KeptPart, LoadStrategy, PartInfo, SizeUnit, SplitOptions, SplitPart, SplitResult } from './types'
@@ -104,11 +104,28 @@ function parseKey(key: string): { layer?: string, media?: string } {
   }
 }
 
-function getStrategy(key: string, options: SplitOptions): LoadStrategy {
+/** Load strategy of a part, with the `js` flags of media parts. */
+interface PartLoad {
+  strategy: LoadStrategy
+  renderBlocking?: true
+  preload?: true
+}
+
+type PartState = PartInfo & PartLoad
+
+function getLoad(key: string, options: SplitOptions): PartLoad {
   const { layer, media } = parseKey(key)
   if (media)
-    return getMediaStrategy(media, options.media)
-  return options.layers.strategies[layer!] ?? options.layers.strategy
+    return getMediaLoad(media, options.media)
+  return { strategy: options.layers.strategies[layer!] ?? options.layers.strategy }
+}
+
+/** `renderBlocking` / `preload` of a part, only the ones that are set. */
+function loadFlags(load: PartLoad): Pick<PartLoad, 'renderBlocking' | 'preload'> {
+  return {
+    ...(load.renderBlocking ? { renderBlocking: true as const } : {}),
+    ...(load.preload ? { preload: true as const } : {}),
+  }
 }
 
 /**
@@ -236,14 +253,14 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
   walk(root, { ancestors: [], layer: undefined, media: undefined })
 
   // Decide which parts are big enough, measuring the files they would be.
-  const infos = new Map<string, PartInfo & { strategy: LoadStrategy }>()
+  const infos = new Map<string, PartState>()
   const leavesByKey = new Map<string, Leaf[]>()
   for (const leaf of leaves) {
     let list = leavesByKey.get(leaf.key)
     if (!list) {
       list = []
       leavesByKey.set(leaf.key, list)
-      infos.set(leaf.key, { ...parseKey(leaf.key), strategy: getStrategy(leaf.key, options) })
+      infos.set(leaf.key, { ...parseKey(leaf.key), ...getLoad(leaf.key, options) })
     }
     list.push(leaf)
   }
@@ -332,8 +349,8 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
 
   const parts: SplitPart[] = []
   for (const key of partOrder) {
-    const { strategy, ...info } = infos.get(key)!
-    const base = { key, ...(info.layer ? { layer: info.layer } : {}), ...(info.media ? { media: info.media } : {}), strategy }
+    const info = infos.get(key)!
+    const base = { key, ...(info.layer ? { layer: info.layer } : {}), ...(info.media ? { media: info.media } : {}), strategy: info.strategy, ...loadFlags(info), ...(info.merged ? { merged: true as const } : {}) }
     const css = builtCss.get(key)!
     const maxSize = getSizeLimit('maxSize', publicInfo(infos.get(key)!), options)
     const chunks = measureSize(css, options.sizeUnit) > maxSize
@@ -349,8 +366,8 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
   return { css: root.toString(), parts, layerOrder, warnings: [...new Set(warnings)], conflicts, kept }
 
   /**
-   * Merges small media parts of the same layer group and load strategy into one part,
-   * loaded when any of their queries matches.
+   * Merges small media parts of the same layer group and load strategy (`js` flags included)
+   * into one part, loaded when any of their queries matches.
    */
   function mergeSmallParts(keys: string[]) {
     const groups = new Map<string, string[]>()
@@ -358,7 +375,7 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
       const info = infos.get(key)!
       if (!info.media)
         continue
-      const group = `${info.layer ?? ''}|${info.strategy}`
+      const group = `${info.layer ?? ''}|${info.strategy}|${info.renderBlocking ? 'b' : ''}${info.preload ? 'p' : ''}`
       groups.set(group, [...(groups.get(group) ?? []), key])
     }
 
@@ -366,11 +383,12 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
       if (members.length < 2)
         continue
       const first = infos.get(members[0]!)!
-      const info: PartInfo & { strategy: LoadStrategy } = {
+      const info: PartState = {
         ...(first.layer ? { layer: first.layer } : {}),
         media: members.map(key => infos.get(key)!.media!).join(', '),
         merged: true,
         strategy: first.strategy,
+        ...loadFlags(first),
       }
       const memberSet = new Set(members)
       const list = leaves.filter(leaf => memberSet.has(leaf.key))
@@ -413,7 +431,7 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
 
 const MERGED_KEY_PREFIX = '\0merged:'
 
-function publicInfo({ strategy: _, ...info }: PartInfo & { strategy: LoadStrategy }): PartInfo {
+function publicInfo({ strategy: _, renderBlocking: _b, preload: _p, ...info }: PartState): PartInfo {
   return info
 }
 

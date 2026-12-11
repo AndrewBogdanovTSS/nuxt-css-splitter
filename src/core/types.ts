@@ -16,6 +16,34 @@ export type LayerStrategy = Extract<LoadStrategy, 'blocking' | 'async' | 'idle'>
 
 export type MediaMatcher = string | RegExp | ((query: string) => boolean)
 
+/** How a part of the `js` strategy is loaded (see `MediaSplitOptions.renderBlocking` / `preload`). */
+export interface JsLoadFlags {
+  /**
+   * Hold the first paint until the part is loaded, when it matches while the page is loading
+   * (`blocking="render"` on the link the loader inserts). Only used by the `js` strategy.
+   */
+  renderBlocking?: boolean
+  /**
+   * Render `<link rel="preload" as="style" media="...">` for the part in the server HTML,
+   * so a matching part starts downloading while the HTML is parsed. Only used by the `js` strategy.
+   */
+  preload?: boolean
+}
+
+/** A strategy override for media queries that match `match`. */
+export interface MediaOverride extends JsLoadFlags {
+  match: MediaMatcher
+  /** Strategy of the matching parts. @default `media.strategy` */
+  strategy?: MediaStrategy
+}
+
+/** Load strategy of a media part with its `js` flags (set only when `true`). */
+export interface MediaLoad {
+  strategy: MediaStrategy
+  renderBlocking?: true
+  preload?: true
+}
+
 /** What a size limit is measured in. */
 export type SizeUnit = 'bytes' | 'gzip'
 
@@ -41,11 +69,27 @@ export interface MediaSplitOptions {
   /** Default load strategy of media files. @default 'js' */
   strategy: MediaStrategy
   /**
-   * Per-query strategy overrides, checked in order against the normalized query
-   * (a string matches when the query contains it).
+   * Per-query overrides, checked in order against the normalized query
+   * (a string matches when the query contains it). The first match wins; the fields it does not
+   * set (`strategy`, `renderBlocking`, `preload`) fall back to the values of `media`.
    * @default [{ match: 'print', strategy: 'link' }]
    */
-  overrides: Array<{ match: MediaMatcher, strategy: MediaStrategy }>
+  overrides: MediaOverride[]
+  /**
+   * Parts of the `js` strategy that match while the page is loading hold the first paint
+   * until they are loaded, like a `<link>` in the server HTML (`blocking="render"`).
+   * Later inserts (resize, rotation, lazy chunks) never block. Browsers without `blocking`
+   * support apply the part after the first paint, as without this option.
+   * @default false
+   */
+  renderBlocking: boolean
+  /**
+   * Render `<link rel="preload" as="style" media="...">` for every part of the `js` strategy
+   * in the server HTML, so a matching part starts downloading while the HTML is parsed.
+   * The browser only fetches the parts whose media matches.
+   * @default false
+   */
+  preload: boolean
   /** Only queries matching one of these are extracted. Empty = all. */
   include: MediaMatcher[]
   /** Queries matching one of these are never extracted. */
@@ -113,6 +157,12 @@ export interface SplitPart {
   layer?: string
   media?: string
   strategy: LoadStrategy
+  /** `js` parts: hold the first paint when they match while the page is loading. */
+  renderBlocking?: true
+  /** `js` parts: preloaded from the server HTML. */
+  preload?: true
+  /** Made of several small media parts (`media.mergeSmall`). */
+  merged?: true
   css: string
   /** `[index, count]` (1-based) when a part bigger than `maxSize` was split into several files. */
   chunk?: [index: number, count: number]
@@ -152,6 +202,10 @@ export interface ManifestPart {
   strategy: LoadStrategy
   media?: string
   layer?: string
+  /** `js` parts: hold the first paint when they match while the page is loading. */
+  renderBlocking?: true
+  /** `js` parts: preloaded from the server HTML. */
+  preload?: true
 }
 
 /**

@@ -10,7 +10,7 @@ export interface ProcessedFileReport {
   originalSize: number
   transformedSize: number
   /** Sizes are UTF-8 bytes. */
-  parts: Array<{ file: string, size: number, layer?: string, media?: string, strategy: string, chunk?: [number, number] }>
+  parts: Array<{ file: string, size: number, layer?: string, media?: string, strategy: string, renderBlocking?: true, preload?: true, merged?: true, chunk?: [number, number] }>
   warnings: string[]
   /** Cascade conflicts, formatted. */
   conflicts: string[]
@@ -86,6 +86,8 @@ export function processCssAssets(assets: Record<string, string>, options: Proces
         strategy: part.strategy,
         ...(part.media ? { media: part.media } : {}),
         ...(part.layer ? { layer: part.layer } : {}),
+        ...(part.renderBlocking ? { renderBlocking: true as const } : {}),
+        ...(part.preload ? { preload: true as const } : {}),
       })
 
       fileReport.parts.push({
@@ -94,6 +96,9 @@ export function processCssAssets(assets: Record<string, string>, options: Proces
         strategy: part.strategy,
         ...(part.media ? { media: part.media } : {}),
         ...(part.layer ? { layer: part.layer } : {}),
+        ...(part.renderBlocking ? { renderBlocking: true as const } : {}),
+        ...(part.preload ? { preload: true as const } : {}),
+        ...(part.merged ? { merged: true as const } : {}),
         ...(part.chunk ? { chunk: part.chunk } : {}),
       })
     }

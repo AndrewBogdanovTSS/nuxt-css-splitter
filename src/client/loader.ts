@@ -2,7 +2,12 @@
  * Client manifest: source file (relative to `buildAssetsDir`) → parts as `[file, strategy, media?]`,
  * in the order they have to be loaded in.
  */
-export type ClientManifest = Record<string, Array<[file: string, strategy: string, media?: string]>>
+/**
+ * Client manifest: source file (relative to `buildAssetsDir`) → parts as
+ * `[file, strategy, media?, renderBlocking?]`, in the order they have to be loaded in.
+ * `renderBlocking` is `1` for `js` parts that hold the first paint when they match while the page loads.
+ */
+export type ClientManifest = Record<string, Array<[file: string, strategy: string, media?: string, renderBlocking?: 1]>>
 
 /** `window.__cssSplitter`: set by the loader. */
 export interface CssSplitterRuntime {
@@ -25,7 +30,8 @@ export interface CssSplitterRuntime {
  * source is only handled once all of its server-rendered parts are parsed, so the order is known.
  *
  * Parts get the `media` of their source too (`<link media="print">`), and its `rel` and `title`
- * (alternate style sheets). When a source link is removed, its parts are removed and its pending
+ * (alternate style sheets). A part flagged `renderBlocking` gets `blocking="render"` only when it
+ * matches while the document is loading: later inserts (resize, lazy chunks) never block. When a source link is removed, its parts are removed and its pending
  * media listeners are dropped.
  */
 export function cssSplitterLoader(manifest: ClientManifest): void {
@@ -120,7 +126,7 @@ export function cssSplitterLoader(manifest: ClientManifest): void {
     const insert = (index: number) => {
       if (own[index] || !link.isConnected)
         return
-      const [file, , media] = parts[index]!
+      const [file, , media, blocking] = parts[index]!
       let anchor: Element = link
       for (let i = index - 1; i >= 0; i--) {
         if (own[i] && own[i]!.isConnected) {
@@ -140,8 +146,12 @@ export function cssSplitterLoader(manifest: ClientManifest): void {
         part.crossOrigin = link.crossOrigin
       part.setAttribute(MARK, '')
       own[index] = part
-      if (typeof matchMedia !== 'function' || matchMedia(partMedia || 'all').matches)
+      if (typeof matchMedia !== 'function' || matchMedia(partMedia || 'all').matches) {
+        // Hold the first paint, like a stylesheet of the server HTML. Set before the insertion.
+        if (blocking && document.readyState === 'loading')
+          part.setAttribute('blocking', 'render')
         track(part)
+      }
       anchor.parentNode!.insertBefore(part, anchor.nextSibling)
     }
 

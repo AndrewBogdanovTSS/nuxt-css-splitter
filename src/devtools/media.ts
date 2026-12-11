@@ -17,6 +17,11 @@ export interface MediaEnv {
   height: number
   type: MediaType
   colorScheme: ColorScheme
+  /**
+   * Primary pointer of a screen: `fine` (mouse: `hover: hover`, `pointer: fine`) or
+   * `coarse` (touch: `hover: none`, `pointer: coarse`). @default 'fine'
+   */
+  pointer?: 'fine' | 'coarse'
 }
 
 /** Viewport height assumed by the slider (it only moves the width). */
@@ -27,8 +32,11 @@ const FONT_SIZE = 16
 /** Inclusive ranges of integer widths, `null` for no upper bound. */
 export type WidthRanges = Array<[from: number, to: number | null]>
 
-/** Widths at which a query matches, per media type and color scheme (`screen-light`, ...). */
-export type MediaMatch = Record<`${MediaType}-${ColorScheme}`, WidthRanges>
+/**
+ * Widths at which a query matches, per media type and color scheme (`screen-light`, ...),
+ * with a mouse; `screen-light-touch` / `screen-dark-touch` on a touch screen.
+ */
+export type MediaMatch = Record<`${MediaType}-${ColorScheme}`, WidthRanges> & Partial<Record<`screen-${ColorScheme}-touch`, WidthRanges>>
 
 export const MEDIA_ENVS: Array<Pick<MediaEnv, 'type' | 'colorScheme'>> = [
   { type: 'screen', colorScheme: 'light' },
@@ -259,10 +267,10 @@ function discreteFeature(name: string, env: MediaEnv): string | undefined {
       return 'no-preference'
     case 'hover':
     case 'any-hover':
-      return print ? 'none' : 'hover'
+      return print || env.pointer === 'coarse' ? 'none' : 'hover'
     case 'pointer':
     case 'any-pointer':
-      return print ? 'none' : 'fine'
+      return print ? 'none' : (env.pointer ?? 'fine')
     case 'forced-colors':
     case 'inverted-colors':
       return 'none'
@@ -423,6 +431,11 @@ export function getMediaMatch(query: string, height = DEFAULT_HEIGHT): { match: 
     const result = getWidthRanges(query, { type, colorScheme, height })
     match[`${type}-${colorScheme}`] = result.ranges
     unknown ||= result.unknown
+    if (type === 'screen') {
+      const touch = getWidthRanges(query, { type, colorScheme, height, pointer: 'coarse' })
+      match[`screen-${colorScheme}-touch`] = touch.ranges
+      unknown ||= touch.unknown
+    }
   }
   return { match, unknown }
 }

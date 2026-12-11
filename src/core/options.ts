@@ -10,6 +10,8 @@ export function getDefaultMediaOptions(): MediaSplitOptions {
     include: [],
     exclude: [],
     mergeSmall: false,
+    renderBlocking: false,
+    preload: false,
   }
 }
 
