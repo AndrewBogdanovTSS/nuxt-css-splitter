@@ -4,6 +4,7 @@ import type { AtRule, ChildNode, Container, Root, Rule } from 'postcss'
 import { findCascadeConflicts } from './cascade'
 import { collectLayerOrder, getLayerBlockName, getLayerGroup, getLayerOrderHazard } from './layers'
 import { orderParts, partDependencies, splitCycles } from './order'
+import { getMediaMatch } from '../devtools/media'
 import { getMediaLoad, isMediaSelected, normalizeMediaQuery } from './media'
 import { getSizeLimit } from './options'
 import { byteLength, measureSize } from './size'
@@ -480,7 +481,8 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
 
   /**
    * Merges small media parts of the same layer group and load strategy (`js` flags included)
-   * into one part, loaded when any of their queries matches.
+   * into one part, loaded when any of their queries matches. With `mergeSmall: 'viewport'`, only
+   * parts that load at the same widths are merged.
    */
   function mergeSmallParts(keys: string[]) {
     const groups = new Map<string, string[]>()
@@ -488,7 +490,13 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
       const info = infos.get(key)!
       if (!info.media)
         continue
-      const group = `${info.layer ?? ''}|${info.strategy}|${info.renderBlocking ? 'b' : ''}${info.preload ? 'p' : ''}|${info.auto ?? ''}`
+      let group = `${info.layer ?? ''}|${info.strategy}|${info.renderBlocking ? 'b' : ''}${info.preload ? 'p' : ''}|${info.auto ?? ''}`
+      if (options.media.mergeSmall === 'viewport') {
+        const widths = viewportSignature(info.media)
+        if (widths === undefined)
+          continue
+        group += `|${widths}`
+      }
       groups.set(group, [...(groups.get(group) ?? []), key])
     }
 
@@ -552,6 +560,15 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
 }
 
 const MERGED_KEY_PREFIX = '\0merged:'
+
+/**
+ * The widths at which a query matches, per media type, color scheme and pointer (see
+ * `getMediaMatch`), as a string; `undefined` when it uses a feature the evaluator does not know.
+ */
+function viewportSignature(query: string): string | undefined {
+  const { match, unknown } = getMediaMatch(query)
+  return unknown ? undefined : JSON.stringify(Object.keys(match).sort().map(env => match[env as keyof typeof match]))
+}
 
 function publicInfo({ strategy: _, renderBlocking: _b, preload: _p, auto: _a, ...info }: PartState): PartInfo {
   return info
