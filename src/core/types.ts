@@ -125,16 +125,17 @@ export interface MediaSplitOptions {
    * queries matches; every rule keeps its own `@media` wrapper, so it only applies when its own
    * query matches. When the merged part is still smaller than `minSize`, it stays in the source.
    *
-   * - `true`: parts of the same layer group and load strategy are merged, whatever devices they
-   *   match: `(max-width: 1440px)` and `(hover: hover)` can end up in one part that every device loads;
-   * - `'viewport'`: only parts that load at the same screen widths (with a mouse and on a touch
-   *   screen, light and dark, and in print) are merged, such as `(min-width: 768px)` and
-   *   `(min-width: 48em)`. Parts that match at no width of a regular screen (`forced-colors: active`,
-   *   `prefers-reduced-motion: reduce`) are merged with each other. A part whose query uses a feature
-   *   the module does not know is not merged.
+   * - `true`: only parts that load at the same screen widths (with a mouse and on a touch screen,
+   *   light and dark, and in print) are merged, such as `(min-width: 768px)` and `(min-width: 48em)`,
+   *   so no device downloads more than without merging. Parts that match at no width of a regular
+   *   screen (`forced-colors: active`, `prefers-reduced-motion: reduce`) are merged with each other.
+   *   A part whose query uses a feature the module does not know is not merged.
+   * - `'strategy'`: parts are merged whatever devices they match: `(min-width: 640px)` and
+   *   `(min-width: 768px)` become one part, which a 700px screen downloads in full. Fewer requests,
+   *   more bytes; `(max-width: 1440px)` and `(hover: hover)` can end up in a part every device loads.
    * @default false
    */
-  mergeSmall: boolean | 'viewport'
+  mergeSmall: boolean | 'strategy'
 }
 
 export interface LayerSplitOptions {

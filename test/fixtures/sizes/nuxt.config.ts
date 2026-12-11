@@ -9,7 +9,7 @@ export default defineNuxtConfig({
     report: false,
     minSize: 150,
     maxSize: 700,
-    media: { mergeSmall: true },
+    media: { mergeSmall: 'strategy' },
     layers: { split: ['base'], maxSize: 500 },
   },
 })

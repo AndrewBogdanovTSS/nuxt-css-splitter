@@ -68,7 +68,7 @@ describe('splitCss: renderBlocking / preload', () => {
       `@media (hover:hover){${rule('.h', 4)}}`,
       `@media (prefers-color-scheme:dark){${rule('.d', 4)}}`,
     ].join('')
-    const r = split(css, { minSize: 80, media: { mergeSmall: true, overrides: [{ match: 'width', renderBlocking: true }] } })
+    const r = split(css, { minSize: 80, media: { mergeSmall: 'strategy', overrides: [{ match: 'width', renderBlocking: true }] } })
     expect(r.parts.map(p => [p.media, p.renderBlocking, p.merged])).toEqual([
       ['(min-width: 640px), (min-width: 768px)', true, true],
       ['(hover: hover), (prefers-color-scheme: dark)', undefined, true],
@@ -159,7 +159,7 @@ describe('merged parts in the report', () => {
 
   it('prints them under the merged part', () => {
     const css = `.a{color:red}@media (min-width:640px){${rule('.a', 3)}}@media (hover:hover){${rule('.h', 3)}}`
-    const result = processCssAssets({ 'a.css': css }, { ...resolveSplitOptions({ minSize: 100, media: { mergeSmall: true } }), assetsDir: '' })
+    const result = processCssAssets({ 'a.css': css }, { ...resolveSplitOptions({ minSize: 100, media: { mergeSmall: 'strategy' } }), assetsDir: '' })
     expect(formatReport(result.report)).toContain('merged, loaded at mouse: all widths, touch: 640px+')
   })
 })

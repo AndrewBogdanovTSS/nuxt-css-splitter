@@ -118,7 +118,7 @@ export default defineNuxtConfig({
       minSize: undefined,
       maxSize: undefined,
       // merge media parts smaller than minSize instead of keeping them in the source
-      // (true | 'viewport': only parts loaded at the same widths)
+      // (true: parts loaded at the same widths, 'strategy': any parts of one load strategy)
       mergeSmall: false,
     },
 
@@ -271,25 +271,25 @@ The part is `{ layer?: string, media?: string, merged?: boolean }`, where `layer
 
 ### `media.mergeSmall`
 
-With `media.mergeSmall: true`, the media parts of a file that are smaller than `minSize` are merged into one part instead of staying in the source. Only parts of the same layer group and the same load strategy are merged:
-
-```css
-@media (min-width: 640px) { .a { … } }  /* 60 B */
-@media (min-width: 768px) { .b { … } }  /* 80 B */
-```
-
-becomes one file `entry.w-gte-640px-w-gte-768px.[hash].css`, loaded when `(min-width: 640px), (min-width: 768px)` matches. Every rule keeps its own `@media` wrapper, so `.b` still applies only from 768px on. A device between 640px and 768px downloads `.b` too, which is the price of the saved request. When the merged part is still smaller than `minSize`, the parts stay in the source.
-
-With `mergeSmall: true`, only the load strategy decides what is merged, not the devices the queries match. `(max-width: 1440px)`, `(forced-colors: active)` and `(hover: hover) and (pointer: fine)` can end up in one part that phones and desktops both load. The build report lists the screen widths that load each merged part, with a mouse and on a touch screen (`merged, loaded at mouse: all widths, touch: 0-1440px`): a part loaded at every width saves nothing. Parts with different `renderBlocking` / `preload` flags are not merged.
-
-With `mergeSmall: 'viewport'`, only parts that load at the same screen widths are merged: the widths are compared with a mouse and on a touch screen, in light and dark mode, and in print. So no device downloads a merged part it would not have loaded before:
+With `media.mergeSmall: true`, the media parts of a file that are smaller than `minSize` are merged instead of staying in the source, when they load at the same screen widths. The widths are compared with a mouse and on a touch screen, in light and dark mode, and in print, so no device downloads a merged part it would not have loaded before:
 
 - `(min-width: 768px)` and `(min-width: 48em)` are merged, `(max-width: 767.9px)` goes to another part;
 - `(hover: hover) and (pointer: fine)` and `(hover) and (pointer: fine)` are merged;
 - `(forced-colors: active)` and `(prefers-reduced-motion: reduce)` match at no width of a regular screen, so they are merged with each other: a device with one of these settings downloads the rules of both;
 - a query with a feature the module does not know (`(scan: interlace)`) is not merged.
 
-Fewer parts are merged than with `true`, so more small parts stay in the source.
+Only parts of the same layer group, the same load strategy and the same `renderBlocking` / `preload` flags are merged. Every rule keeps its own `@media` wrapper, so it only applies when its own query matches. When the merged part is still smaller than `minSize`, the parts stay in the source.
+
+With `mergeSmall: 'strategy'`, the devices the queries match do not matter, only the layer group, the load strategy and the flags:
+
+```css
+@media (min-width: 640px) { .a { … } }  /* 60 B */
+@media (min-width: 768px) { .b { … } }  /* 80 B */
+```
+
+becomes one file `entry.w-gte-640px-w-gte-768px.[hash].css`, loaded when `(min-width: 640px), (min-width: 768px)` matches. `.b` still applies only from 768px on, but a device between 640px and 768px downloads it too, which is the price of the saved request. With utility CSS, `(max-width: 1440px)`, `(forced-colors: active)` and `(hover: hover) and (pointer: fine)` can end up in one part that phones and desktops both load. The build report lists the screen widths that load each merged part, with a mouse and on a touch screen (`merged, loaded at mouse: all widths, touch: 0-1440px`): a part loaded at every width saves nothing.
+
+> Before 0.4.0, `mergeSmall: true` merged by load strategy only. Set `mergeSmall: 'strategy'` to keep that behavior.
 
 ### `maxSize`
 

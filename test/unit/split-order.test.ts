@@ -182,15 +182,15 @@ describe('report: forced parts, segments, orderCheck, auto', () => {
   })
 })
 
-describe('splitCss: mergeSmall viewport', () => {
+describe('splitCss: mergeSmall by viewport', () => {
   // Custom properties: parts that do not override each other.
   const part = (query: string, name: string) => `@media ${query}{.${name}{--${name}-x:1px;--${name}-y:2px;--${name}-z:3px}}`
-  const merge = (css: string, mergeSmall: boolean | 'viewport') => split(css, { minSize: 100, media: { mergeSmall, overrides: [] } })
+  const merge = (css: string, mergeSmall: boolean | 'strategy') => split(css, { minSize: 100, media: { mergeSmall, overrides: [] } })
 
   it('merges only parts that load at the same widths', () => {
     const css = part('(min-width:768px)', 'a') + part('(max-width:767.9px)', 'b') + part('(min-width:48em)', 'c') + part('(max-width:47.99em)', 'd')
-    expect(merge(css, true).parts.map(p => p.media)).toEqual(['(min-width: 768px), (max-width: 767.9px), (min-width: 48em), (max-width: 47.99em)'])
-    const r = merge(css, 'viewport')
+    expect(merge(css, 'strategy').parts.map(p => p.media)).toEqual(['(min-width: 768px), (max-width: 767.9px), (min-width: 48em), (max-width: 47.99em)'])
+    const r = merge(css, true)
     expect(r.parts.map(p => p.media)).toEqual(['(min-width: 768px), (min-width: 48em)', '(max-width: 767.9px), (max-width: 47.99em)'])
     expect(r.parts.every(p => p.merged)).toBe(true)
     expect(r.kept).toEqual([])
@@ -199,14 +199,14 @@ describe('splitCss: mergeSmall viewport', () => {
   it('merges hover queries written differently, and parts that match no regular screen', () => {
     const css = part('(hover:hover) and (pointer:fine)', 'a') + part('(hover) and (pointer:fine)', 'b')
       + part('(forced-colors:active)', 'c') + part('(prefers-reduced-motion:reduce)', 'd') + part('(max-width:1440px)', 'e')
-    const r = merge(css, 'viewport')
+    const r = merge(css, true)
     expect(r.parts.map(p => p.media)).toEqual(['(hover: hover) and (pointer: fine), (hover) and (pointer: fine)', '(forced-colors: active), (prefers-reduced-motion: reduce)'])
     expect(r.kept.map(p => p.media)).toEqual(['(max-width: 1440px)'])
   })
 
   it('does not merge parts whose query uses an unknown feature', () => {
     const css = part('(scan:interlace)', 'a') + part('(scan:progressive)', 'b') + part('(min-width:768px)', 'c')
-    const r = merge(css, 'viewport')
+    const r = merge(css, true)
     expect(r.parts).toEqual([])
     expect(r.kept.map(p => p.media)).toEqual(['(scan: interlace)', '(scan: progressive)', '(min-width: 768px)'])
   })

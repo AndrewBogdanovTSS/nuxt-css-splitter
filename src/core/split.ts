@@ -481,8 +481,8 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
 
   /**
    * Merges small media parts of the same layer group and load strategy (`js` flags included)
-   * into one part, loaded when any of their queries matches. With `mergeSmall: 'viewport'`, only
-   * parts that load at the same widths are merged.
+   * into one part, loaded when any of their queries matches. Unless `mergeSmall` is `'strategy'`,
+   * only parts that load at the same widths are merged.
    */
   function mergeSmallParts(keys: string[]) {
     const groups = new Map<string, string[]>()
@@ -491,7 +491,7 @@ export function splitCss(source: string, options: SplitOptions): SplitResult {
       if (!info.media)
         continue
       let group = `${info.layer ?? ''}|${info.strategy}|${info.renderBlocking ? 'b' : ''}${info.preload ? 'p' : ''}|${info.auto ?? ''}`
-      if (options.media.mergeSmall === 'viewport') {
+      if (options.media.mergeSmall !== 'strategy') {
         const widths = viewportSignature(info.media)
         if (widths === undefined)
           continue
